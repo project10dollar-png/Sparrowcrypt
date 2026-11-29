@@ -51,8 +51,10 @@ object EvmScanner {
     suspend fun scan(
         address: String,
         manualTokens: List<TokenConfig> = emptyList(),
+        blockRange: Long = 50_000L,
         onProgress: (String) -> Unit
     ): List<ScanItem> = withContext(Dispatchers.IO) {
+        require(blockRange in 1_000L..2_000_000L) { "Rentang blok harus antara 1.000 dan 2.000.000." }
         require(address.matches(Regex("^0x[a-fA-F0-9]{40}$"))) { "Alamat wallet tidak valid." }
         val found = mutableListOf<ScanItem>()
         val timestamp = System.currentTimeMillis()
@@ -67,7 +69,7 @@ object EvmScanner {
                 successfulChains++
 
                 val discovered = try {
-                    discoverTokens(chain, address) { message -> withContext(Dispatchers.Main) { onProgress(message) } }
+                    discoverTokens(chain, address, blockRange) { message -> withContext(Dispatchers.Main) { onProgress(message) } }
                 } catch (e: Exception) {
                     withContext(Dispatchers.Main) { onProgress("Discovery log ${chain.name} gagal: ${e.message ?: "RPC error"}") }
                     emptyList()
@@ -119,10 +121,11 @@ object EvmScanner {
     private suspend fun discoverTokens(
         chain: ChainConfig,
         wallet: String,
+        blockRange: Long,
         onProgress: suspend (String) -> Unit
     ): List<TokenConfig> = withContext(Dispatchers.IO) {
         val latest = BigInteger(rpc(chain, "eth_blockNumber", org.json.JSONArray()).removePrefix("0x"), 16)
-        val from = (latest - BigInteger.valueOf(50_000)).max(BigInteger.ZERO)
+        val from = (latest - BigInteger.valueOf(blockRange)).max(BigInteger.ZERO)
         val chunk = BigInteger.valueOf(2_000)
         val topicTransfer = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
         val walletTopic = "0x" + wallet.removePrefix("0x").lowercase().padStart(64, '0')
@@ -183,22 +186,41 @@ object EvmScanner {
         throw IllegalStateException("Semua endpoint RPC ${chain.name} gagal: ${last?.message ?: "unknown error"}")
     }
 
-    private fun rpc(url: String, method: String, params: org.json.JSONArray): String {
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 12_000
-            readTimeout = 18_000
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json")
+    suspend fun checkRpc(chain: ChainConfig): List<String> = withContext(Dispatchers.IO) {
+        chain.rpcEndpoints.map { endpoint ->
+            val started = System.currentTimeMillis()
+            try {
+                rpc(endpoint, "eth_chainId", org.json.JSONArray())
+                "${endpoint}:OK:${System.currentTimeMillis() - started}ms"
+            } catch (e: Exception) {
+                "${endpoint}:ERROR:${e.message ?: "RPC error"}"
+            }
         }
-        try {
-            val payload = JSONObject().put("jsonrpc", "2.0").put("id", 1).put("method", method).put("params", params)
-            connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-            val stream = if (connection.responseCode in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
-            val json = JSONObject(body)
-            if (json.has("error")) throw IllegalStateException(json.getJSONObject("error").optString("message", "RPC error"))
-            return json.getString("result")
-        } finally { connection.disconnect() }
+    }
+
+    private fun rpc(url: String, method: String, params: org.json.JSONArray): String {
+        var last: Exception? = null
+        repeat(2) { attempt ->
+            val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 12_000
+                readTimeout = 18_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+            }
+            try {
+                val payload = JSONObject().put("jsonrpc", "2.0").put("id", 1).put("method", method).put("params", params)
+                connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                val stream = if (connection.responseCode in 200..299) connection.inputStream else connection.errorStream
+                val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
+                val json = JSONObject(body)
+                if (json.has("error")) throw IllegalStateException(json.getJSONObject("error").optString("message", "RPC error"))
+                return json.getString("result")
+            } catch (e: Exception) {
+                last = e
+                if (attempt == 0) Thread.sleep(250)
+            } finally { connection.disconnect() }
+        }
+        throw IllegalStateException("RPC gagal setelah retry: ${last?.message ?: "unknown error"}")
     }
 }

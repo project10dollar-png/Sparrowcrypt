@@ -1,6 +1,7 @@
 package com.sparrowcrypt.app
 
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -42,19 +43,68 @@ private val White = Color(0xFFF7F7F7)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { SparrowcryptApp() }
+        CrashReporter.install(applicationContext)
+        val diagnostics = getSharedPreferences(CrashReporter.PREFS, MODE_PRIVATE)
+        val previousCrash = diagnostics.getString(CrashReporter.KEY_LAST_CRASH, null)
+        diagnostics.edit().remove(CrashReporter.KEY_LAST_CRASH).apply()
+        try {
+            setContent { SparrowcryptApp(previousCrash) }
+        } catch (error: Throwable) {
+            val detail = CrashReporter.describe(error)
+            diagnostics.edit().putString(CrashReporter.KEY_LAST_CRASH, detail).commit()
+            setContent {
+                MaterialTheme {
+                    AlertDialog(onDismissRequest = {}, title = { Text("Sparrowcrypt gagal dimuat") },
+                        text = { Text(detail) },
+                        confirmButton = { TextButton(onClick = { finish() }) { Text("TUTUP") } })
+                }
+            }
+        }
+    }
+}
+
+private object CrashReporter {
+    const val PREFS = "sparrowcrypt_diagnostics"
+    const val KEY_LAST_CRASH = "last_crash"
+    @Volatile private var installed = false
+
+    @Synchronized
+    fun install(context: android.content.Context) {
+        if (installed) return
+        val appContext = context.applicationContext
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            val report = describe(error, thread.name)
+            runCatching {
+                appContext.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+                    .edit().putString(KEY_LAST_CRASH, report).commit()
+            }
+            if (previous != null) previous.uncaughtException(thread, error)
+            else {
+                android.os.Process.killProcess(android.os.Process.myPid())
+                kotlin.system.exitProcess(10)
+            }
+        }
+        installed = true
+    }
+
+    fun describe(error: Throwable, threadName: String = Thread.currentThread().name): String {
+        val stack = Log.getStackTraceString(error)
+        return "Thread: " + threadName + "\nJenis: " + error.javaClass.name +
+            "\nPesan: " + (error.message ?: "(tidak ada pesan)") + "\n\nStack trace:\n" + stack
     }
 }
 
 private enum class Page { SCAN, RESULTS, WALLET, SETTINGS }
 
 @Composable
-private fun SparrowcryptApp() {
+private fun SparrowcryptApp(previousCrash: String? = null) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     var page by remember { mutableStateOf(Page.SCAN) }
     var purpleTheme by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var startupErrorDialog by remember { mutableStateOf(previousCrash) }
     var sort by remember { mutableStateOf("Terbaru") }
     var sortMenu by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
@@ -82,7 +132,10 @@ private fun SparrowcryptApp() {
     var claimTemplate by remember { mutableStateOf(EvmRecoveryEngine.claimTemplates.first()) }
     var claimArgs by remember { mutableStateOf("") }
     var claimMenu by remember { mutableStateOf(false) }
-    var walletAddress by remember { mutableStateOf(LocalWallet.address(context)) }
+    var walletAddress by remember { mutableStateOf(runCatching { LocalWallet.address(context) }.getOrElse { error ->
+        startupErrorDialog = CrashReporter.describe(error, "startup")
+        null
+    }) }
     var password by remember { mutableStateOf("") }
     var creatingWallet by remember { mutableStateOf(false) }
     var mnemonicToShow by remember { mutableStateOf<String?>(null) }
@@ -517,6 +570,22 @@ private fun SparrowcryptApp() {
                 }
             }
         }
+    }
+
+    if (startupErrorDialog != null) {
+        AlertDialog(
+            onDismissRequest = { startupErrorDialog = null },
+            title = { Text("Laporan kegagalan aplikasi") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Aplikasi menemukan kegagalan pada sesi sebelumnya atau saat memuat data awal. Detail teknis:", fontSize = 12.sp)
+                    androidx.compose.foundation.text.selection.SelectionContainer {
+                        Text(startupErrorDialog.orEmpty(), fontSize = 10.sp, lineHeight = 14.sp)
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { startupErrorDialog = null }) { Text("TUTUP") } }
+        )
     }
 
     if (confirmImport) {

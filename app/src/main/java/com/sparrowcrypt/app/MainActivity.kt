@@ -121,7 +121,22 @@ private fun SparrowcryptApp(previousCrash: String? = null) {
     var scanError by remember { mutableStateOf<String?>(null) }
     val scanWarnings = remember { mutableStateListOf<String>() }
     val results = remember { mutableStateListOf<ScanItem>() }
-    val manualTokens = remember { mutableStateListOf<TokenConfig>() }
+    val manualTokens = remember {
+        mutableStateListOf<TokenConfig>().apply {
+            val saved = context.getSharedPreferences("sparrowcrypt_manual_tokens", android.content.Context.MODE_PRIVATE)
+                .getString("tokens", "[]").orEmpty()
+            runCatching {
+                val array = org.json.JSONArray(saved)
+                for (i in 0 until array.length()) {
+                    val item = array.getJSONObject(i)
+                    add(TokenConfig(
+                        item.getString("chain"), item.getString("name"), item.getString("symbol"),
+                        item.getString("address"), item.getInt("decimals")
+                    ))
+                }
+            }
+        }
+    }
     var manualTokenAddress by remember { mutableStateOf("") }
     var seedPhrase by remember { mutableStateOf("") }
     var importPassword by remember { mutableStateOf("") }
@@ -311,6 +326,15 @@ private fun SparrowcryptApp(previousCrash: String? = null) {
                                             val token = EvmScanner.inspectToken(selectedChain, manualTokenAddress.trim())
                                             manualTokens.removeAll { it.chain == token.chain && it.address.equals(token.address, true) }
                                             manualTokens.add(token)
+                                            val savedTokens = org.json.JSONArray()
+                                            manualTokens.forEach { item ->
+                                                savedTokens.put(org.json.JSONObject()
+                                                    .put("chain", item.chain).put("name", item.name)
+                                                    .put("symbol", item.symbol).put("address", item.address)
+                                                    .put("decimals", item.decimals))
+                                            }
+                                            context.getSharedPreferences("sparrowcrypt_manual_tokens", android.content.Context.MODE_PRIVATE)
+                                                .edit().putString("tokens", savedTokens.toString()).commit()
                                             manualTokenAddress = ""
                                             notice = "Token ${token.symbol} (${token.name}) ditambahkan. Jalankan scan untuk membaca saldo."
                                         } catch (e: Exception) { notice = "Token gagal ditambahkan: ${e.message}" }
@@ -348,17 +372,23 @@ private fun SparrowcryptApp(previousCrash: String? = null) {
                                             txStatus = "Transaksi sudah di-broadcast. Hash: ${sent.transactionHash}. Menunggu konfirmasi…"
                                             txPassword = ""
                                             txSimulation = null
+                                            val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
+                                            val pendingLine = "$timestamp | ${selectedChain.name} | PENDING | ${sent.transactionHash}"
+                                            txHistory.add(0, pendingLine)
+                                            while (txHistory.size > 30) txHistory.removeAt(txHistory.lastIndex)
+                                            context.getSharedPreferences("sparrowcrypt_history", android.content.Context.MODE_PRIVATE)
+                                                .edit().putString("entries", txHistory.joinToString("\n")).commit()
                                             val receipt = EvmRecoveryEngine.waitForReceipt(selectedChain, sent.transactionHash) { status -> txStatus = status }
                                             txStatus = when (receipt?.status) {
                                                 "SUCCESS" -> "TRANSAKSI BERHASIL dikonfirmasi di blok ${receipt.blockNumber ?: "?"}. Hash: ${sent.transactionHash}"
                                                 "REVERTED" -> "TRANSAKSI REVERTED di chain. Hash: ${sent.transactionHash}"
                                                 else -> "Masih pending / belum ada receipt setelah 60 detik. Periksa explorer dengan hash: ${sent.transactionHash}"
                                             }
-                                            val historyLine = "${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())} | ${selectedChain.name} | ${receipt?.status ?: "PENDING"} | ${sent.transactionHash}"
-                                            txHistory.add(0, historyLine)
-                                            while (txHistory.size > 30) txHistory.removeAt(txHistory.lastIndex)
+                                            val finalLine = "$timestamp | ${selectedChain.name} | ${receipt?.status ?: "PENDING"} | ${sent.transactionHash}"
+                                            val oldIndex = txHistory.indexOfFirst { it.endsWith(sent.transactionHash) }
+                                            if (oldIndex >= 0) txHistory[oldIndex] = finalLine else txHistory.add(0, finalLine)
                                             context.getSharedPreferences("sparrowcrypt_history", android.content.Context.MODE_PRIVATE)
-                                                .edit().putString("entries", txHistory.joinToString("\n")).apply()
+                                                .edit().putString("entries", txHistory.joinToString("\n")).commit()
                                         } catch (e: Exception) {
                                             txStatus = "Signing/pengiriman gagal: ${e.message}"
                                             val failedLine = "${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())} | ${selectedChain.name} | FAILED | ${txHash ?: "belum ada hash"}"
@@ -621,7 +651,7 @@ private fun SparrowcryptApp(previousCrash: String? = null) {
 
     if (mnemonicToShow != null) {
         AlertDialog(
-            onDismissRequest = { mnemonicToShow = null; walletAddressToShow = null },
+            onDismissRequest = {},
             title = { Text("Recovery phrase — simpan sekarang") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

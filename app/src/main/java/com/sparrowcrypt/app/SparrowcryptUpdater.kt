@@ -15,6 +15,7 @@ object SparrowcryptUpdater {
     private const val RELEASE_API = "https://api.github.com/repos/project10dollar-png/Sparrowcrypt/releases/latest"
 
     /** Checks the latest published debug release, downloads its APK, then opens Android's installer. */
+    @Suppress("DEPRECATION")
     fun checkDownloadAndInstall(context: Context): String {
         val connection = (URL(RELEASE_API).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15000

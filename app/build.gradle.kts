@@ -24,6 +24,7 @@ android {
         resources {
             excludes += "META-INF/INDEX.LIST"
             excludes += "META-INF/DEPENDENCIES"
+            excludes += "META-INF/FastDoubleParser-LICENSE"
         }
     }
     compileOptions {

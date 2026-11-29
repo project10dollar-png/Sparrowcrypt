@@ -222,7 +222,8 @@ private fun SparrowcryptApp() {
                         item { FlowArrow() }
                         item {
                             FlowCard("Claim / Recovery Engine", "Pemeriksaan sebelum transaksi", panel) {
-                                Text("Modul transaksi claim belum tersedia. Aplikasi tidak akan mengirim transaksi otomatis atau menyebut saldo biasa sebagai token yang dapat diklaim.", color = Muted, fontSize = 13.sp)
+                                Text("Alur transaksi tersedia: eth_call read-only, eth_estimateGas untuk simulasi, lalu signing lokal dan broadcast setelah persetujuan eksplisit. Hasil call bukan bukti hak klaim.", color = Muted, fontSize = 13.sp)
+                                Text("Buka Eligibility & Recovery Checker untuk mengisi kontrak, calldata, tujuan, dan nilai transaksi.", color = accent, fontSize = 12.sp)
                             }
                         }
                         item { FlowArrow() }
@@ -267,7 +268,7 @@ private fun SparrowcryptApp() {
                             items(sorted) { item -> ScanResultCard(item, panel, accent) }
                         }
                         item {
-                            Text("Daftar token terbatas pada registry lokal aplikasi. Token lain dapat ditambahkan kemudian; hasil ini bukan pemindaian menyeluruh semua kontrak blockchain.", color = Muted, fontSize = 11.sp)
+                            Text("Discovery menemukan ERC-20 dari event Transfer wallet dalam 5.000 blok terakhir per jaringan. Token tanpa event pada rentang itu, token non-ERC20, dan jaringan lain tidak terdeteksi.", color = Muted, fontSize = 11.sp)
                         }
                         item { OutlinedButton(enabled = !scanning && walletAddress != null, onClick = { page = Page.SCAN }, modifier = Modifier.fillMaxWidth()) { Text("KEMBALI KE PEMINDAIAN") } }
                     }

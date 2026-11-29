@@ -60,7 +60,19 @@ private fun SparrowcryptApp() {
     var scanning by remember { mutableStateOf(false) }
     var scanStatus by remember { mutableStateOf("Belum ada pemindaian") }
     var scanError by remember { mutableStateOf<String?>(null) }
+    val scanWarnings = remember { mutableStateListOf<String>() }
     val results = remember { mutableStateListOf<ScanItem>() }
+    val manualTokens = remember { mutableStateListOf<TokenConfig>() }
+    var manualTokenAddress by remember { mutableStateOf("") }
+    var seedPhrase by remember { mutableStateOf("") }
+    var importPassword by remember { mutableStateOf("") }
+    var importBusy by remember { mutableStateOf(false) }
+    var importMode by remember { mutableStateOf("seed") }
+    var pendingKeystoreUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    var confirmImport by remember { mutableStateOf(false) }
+    var claimTemplate by remember { mutableStateOf(EvmRecoveryEngine.claimTemplates.first()) }
+    var claimArgs by remember { mutableStateOf("") }
+    var claimMenu by remember { mutableStateOf(false) }
     var walletAddress by remember { mutableStateOf(LocalWallet.address(context)) }
     var password by remember { mutableStateOf("") }
     var creatingWallet by remember { mutableStateOf(false) }
@@ -74,10 +86,18 @@ private fun SparrowcryptApp() {
     var txData by remember { mutableStateOf("0x") }
     var txPassword by remember { mutableStateOf("") }
     var txStatus by remember { mutableStateOf("Belum disimulasikan.") }
+    var txHash by remember { mutableStateOf<String?>(null) }
     var txSimulation by remember { mutableStateOf<TxSimulation?>(null) }
     var txBusy by remember { mutableStateOf(false) }
     var selectedChain by remember { mutableStateOf(EvmScanner.chains.first()) }
     var chainMenu by remember { mutableStateOf(false) }
+    val keystoreImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            pendingKeystoreUri = uri
+            importMode = "keystore"
+            confirmImport = true
+        }
+    }
     val backupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) scope.launch {
             try {
@@ -184,6 +204,22 @@ private fun SparrowcryptApp() {
                                     }
                                 }, modifier = Modifier.fillMaxWidth()) { Text("PERIKSA ELIGIBILITY") }
                                 Text(inspectStatus, color = Muted, fontSize = 11.sp)
+                                Text("Tambah token manual (alamat kontrak ERC-20):", color = White, fontWeight = FontWeight.Bold)
+                                OutlinedTextField(value = manualTokenAddress, onValueChange = { manualTokenAddress = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Alamat kontrak token") }, singleLine = true)
+                                OutlinedButton(enabled = manualTokenAddress.isNotBlank() && !txBusy, onClick = {
+                                    txBusy = true
+                                    scope.launch {
+                                        try {
+                                            val token = EvmScanner.inspectToken(selectedChain, manualTokenAddress.trim())
+                                            manualTokens.removeAll { it.chain == token.chain && it.address.equals(token.address, true) }
+                                            manualTokens.add(token)
+                                            manualTokenAddress = ""
+                                            notice = "Token ${token.symbol} (${token.name}) ditambahkan. Jalankan scan untuk membaca saldo."
+                                        } catch (e: Exception) { notice = "Token gagal ditambahkan: ${e.message}" }
+                                        finally { txBusy = false }
+                                    }
+                                }, modifier = Modifier.fillMaxWidth()) { Text("VALIDASI & TAMBAH TOKEN") }
+                                if (manualTokens.isNotEmpty()) Text("Token manual: ${manualTokens.joinToString { it.symbol + " (" + it.chain + ")" }}", color = accent, fontSize = 11.sp)
                                 Divider(color = Muted.copy(alpha = 0.3f))
                                 Text("Simulasi dan signing transaksi", color = White, fontWeight = FontWeight.Bold)
                                 OutlinedTextField(value = txTo, onValueChange = { txTo = it; txSimulation = null }, modifier = Modifier.fillMaxWidth(), label = { Text("Alamat tujuan / kontrak") }, singleLine = true)
@@ -217,6 +253,7 @@ private fun SparrowcryptApp() {
                                     }
                                 }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB45309))) { Text("SAYA SETUJU — SIGN & KIRIM", color = White) }
                                 Text("Signing lokal. Periksa jaringan, tujuan, calldata, nilai, dan biaya. eth_call sukses bukan bukti hak klaim.", color = Color(0xFFFFC857), fontSize = 11.sp)
+                                Text("Hash transaksi: ${txHash ?: "belum ada"}", color = Muted, fontSize = 10.sp)
                             }
                         }
                         item { FlowArrow() }

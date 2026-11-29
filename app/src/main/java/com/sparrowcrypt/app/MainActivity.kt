@@ -251,9 +251,16 @@ private fun SparrowcryptApp() {
                                     scope.launch {
                                         try {
                                             val sent = EvmRecoveryEngine.signAndBroadcast(selectedChain, context, txPassword, txTo, txValue, txData, sim)
-                                            txStatus = "Transaksi terkirim: ${sent.transactionHash}"
+                                            txHash = sent.transactionHash
+                                            txStatus = "Transaksi sudah di-broadcast. Hash: ${sent.transactionHash}. Menunggu konfirmasi…"
                                             txPassword = ""
                                             txSimulation = null
+                                            val receipt = EvmRecoveryEngine.waitForReceipt(selectedChain, sent.transactionHash) { status -> txStatus = status }
+                                            txStatus = when (receipt?.status) {
+                                                "SUCCESS" -> "TRANSAKSI BERHASIL dikonfirmasi di blok ${receipt.blockNumber ?: "?"}. Hash: ${sent.transactionHash}"
+                                                "REVERTED" -> "TRANSAKSI REVERTED di chain. Hash: ${sent.transactionHash}"
+                                                else -> "Masih pending / belum ada receipt setelah 60 detik. Periksa explorer dengan hash: ${sent.transactionHash}"
+                                            }
                                         } catch (e: Exception) { txStatus = "Signing/pengiriman gagal: ${e.message}" }
                                         finally { txBusy = false }
                                     }

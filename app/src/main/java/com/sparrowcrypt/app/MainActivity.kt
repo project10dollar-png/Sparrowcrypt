@@ -598,6 +598,15 @@ private fun ScanResultCard(item: ScanItem, panel: Color, accent: Color) {
                 Text(item.chain, color = accent, fontSize = 11.sp)
             }
             Text("Saldo: ${item.balance} ${item.symbol}", color = accent, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(
+                when {
+                    item.isNative -> "SALDO BIASA — aset native wallet"
+                    runCatching { BigDecimal(item.rawBalance).signum() > 0 }.getOrDefault(false) -> "SALDO BIASA — token berada di wallet; bukan klaim airdrop"
+                    else -> "RIWAYAT TOKEN — saldo sekarang 0; hak klaim belum diketahui"
+                },
+                color = if (runCatching { BigDecimal(item.rawBalance).signum() > 0 }.getOrDefault(false)) Green else Color(0xFFFFC857),
+                fontSize = 10.sp
+            )
             Text(if (item.isNative) "Aset native jaringan" else "Kontrak: ${item.contract}", color = Muted, fontSize = 10.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text("Diperiksa: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(item.scannedAt))}", color = Muted, fontSize = 10.sp)
         }

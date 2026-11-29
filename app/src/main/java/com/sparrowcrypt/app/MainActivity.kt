@@ -429,6 +429,37 @@ private fun SparrowcryptApp() {
         }
     }
 
+    if (confirmImport) {
+        AlertDialog(
+            onDismissRequest = { confirmImport = false; pendingKeystoreUri = null },
+            title = { Text("Konfirmasi import wallet") },
+            text = { Text("Import akan mengganti wallet aktif pada aplikasi ini. Pastikan Anda memiliki backup wallet sebelumnya. Seed phrase dan kata sandi diproses lokal.") },
+            confirmButton = {
+                TextButton(enabled = !importBusy, onClick = {
+                    confirmImport = false
+                    importBusy = true
+                    scope.launch {
+                        try {
+                            val importedAddress = withContext(Dispatchers.IO) {
+                                if (importMode == "seed") LocalWallet.importMnemonic(context, importPassword, seedPhrase)
+                                else LocalWallet.importEncryptedKeystore(context, importPassword, pendingKeystoreUri
+                                    ?: throw IllegalStateException("File keystore tidak dipilih."))
+                            }
+                            walletAddress = importedAddress
+                            seedPhrase = ""
+                            importPassword = ""
+                            pendingKeystoreUri = null
+                            notice = "Wallet berhasil diimpor dan divalidasi. Alamat aktif: $importedAddress"
+                        } catch (e: Exception) {
+                            notice = "Import gagal: ${e.message ?: "data wallet tidak valid"}"
+                        } finally { importBusy = false }
+                    }
+                }) { Text("IMPORT / GANTI WALLET") }
+            },
+            dismissButton = { TextButton(onClick = { confirmImport = false; pendingKeystoreUri = null }) { Text("BATAL") } }
+        )
+    }
+
     if (mnemonicToShow != null) {
         AlertDialog(
             onDismissRequest = { mnemonicToShow = null; walletAddressToShow = null },

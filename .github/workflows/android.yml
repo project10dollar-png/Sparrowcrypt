@@ -12,6 +12,8 @@ jobs:
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      VERSION_CODE: ${{ github.run_number }}
+      SPARROWCRYPT_DEBUG_KEYSTORE_BASE64: ${{ secrets.SPARROWCRYPT_DEBUG_KEYSTORE_BASE64 }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -48,6 +50,13 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Restore stable debug signing key
+        if: env.SPARROWCRYPT_DEBUG_KEYSTORE_BASE64 != ''
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.android"
+          echo "$SPARROWCRYPT_DEBUG_KEYSTORE_BASE64" | base64 --decode > "$HOME/.android/debug.keystore"
+          chmod 600 "$HOME/.android/debug.keystore"
       - name: Build debug APK
         run: gradle assembleDebug
       - name: Upload debug APK
@@ -56,3 +65,15 @@ jobs:
           name: sparrowcrypt-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Publish latest APK release for in-app updater
+        if: env.SPARROWCRYPT_DEBUG_KEYSTORE_BASE64 != '' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v0.1.${VERSION_CODE}"
+          gh release create "$TAG" app/build/outputs/apk/debug/app-debug.apk \
+            --target "$GITHUB_SHA" \
+            --title "Sparrowcrypt $TAG" \
+            --notes "versionCode=${VERSION_CODE}" \
+            --latest

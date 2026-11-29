@@ -17,6 +17,14 @@ android {
     }
 
     buildFeatures { compose = true }
+
+    // Netty dependencies pulled in by Web3j contain duplicate index metadata.
+    // These are build-time archive indexes and are not needed at Android runtime.
+    packaging {
+        resources {
+            excludes += "META-INF/INDEX.LIST"
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

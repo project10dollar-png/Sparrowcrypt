@@ -124,7 +124,7 @@ object EvmScanner {
         val latest = BigInteger(rpc(chain, "eth_blockNumber", org.json.JSONArray()).removePrefix("0x"), 16)
         val from = (latest - BigInteger.valueOf(50_000)).max(BigInteger.ZERO)
         val chunk = BigInteger.valueOf(2_000)
-        val topicTransfer = "0xddf252ad1be2c69b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
+        val topicTransfer = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
         val walletTopic = "0x" + wallet.removePrefix("0x").lowercase().padStart(64, '0')
         val contracts = linkedSetOf<String>()
         var cursor = from

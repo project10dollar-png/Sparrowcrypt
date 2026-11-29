@@ -58,6 +58,15 @@ private fun SparrowcryptApp() {
     var sort by remember { mutableStateOf("Terbaru") }
     var sortMenu by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
+    var blockRangeText by remember { mutableStateOf("50000") }
+    var showZeroBalances by remember { mutableStateOf(true) }
+    val rpcHealth = remember { mutableStateListOf<String>() }
+    var rpcChecking by remember { mutableStateOf(false) }
+    var detectedClaimFunctions by remember { mutableStateOf<List<String>>(emptyList()) }
+    val txHistory = remember { mutableStateListOf<String>().apply {
+        addAll(context.getSharedPreferences("sparrowcrypt_history", android.content.Context.MODE_PRIVATE)
+            .getString("entries", "").orEmpty().lineSequence().filter { it.isNotBlank() }.take(30))
+    } }
     var scanStatus by remember { mutableStateOf("Belum ada pemindaian") }
     var scanError by remember { mutableStateOf<String?>(null) }
     val scanWarnings = remember { mutableStateListOf<String>() }
@@ -111,11 +120,12 @@ private fun SparrowcryptApp() {
     val panel = if (purpleTheme) PanelPurple else PanelBlack
     val accent = if (purpleTheme) Lavender else Green
     val nonZero = results.filter { runCatching { BigDecimal(it.rawBalance).signum() > 0 }.getOrDefault(false) }
+    val visibleResults = if (showZeroBalances) results.toList() else nonZero
     val sorted = when (sort) {
-        "Saldo terbesar" -> nonZero.sortedByDescending { BigDecimal(it.balance) }
-        "Saldo terkecil" -> nonZero.sortedBy { BigDecimal(it.balance) }
-        "Terlama" -> nonZero.sortedBy { it.scannedAt }
-        else -> nonZero.sortedByDescending { it.scannedAt }
+        "Saldo terbesar" -> visibleResults.sortedByDescending { BigDecimal(it.balance) }
+        "Saldo terkecil" -> visibleResults.sortedBy { BigDecimal(it.balance) }
+        "Terlama" -> visibleResults.sortedBy { it.scannedAt }
+        else -> visibleResults.sortedByDescending { it.scannedAt }
     }
 
     MaterialTheme(colorScheme = darkColorScheme(background = bg, surface = panel, primary = accent, onBackground = White, onSurface = White, secondary = Lavender)) {
@@ -147,6 +157,17 @@ private fun SparrowcryptApp() {
                             FlowCard("Global Blockchain Scanner", "RPC langsung ke jaringan EVM yang didukung", panel) {
                                 Text(if (walletAddress == null) "Buat wallet atau gunakan wallet address untuk memulai." else "Wallet: ${walletAddress!!.take(8)}…${walletAddress!!.takeLast(6)}", color = Muted, fontSize = 12.sp)
                                 Text(scanStatus, color = if (scanError == null) accent else Color(0xFFFF7777), fontSize = 12.sp)
+                                OutlinedTextField(
+                                    value = blockRangeText,
+                                    onValueChange = { blockRangeText = it.filter(Char::isDigit) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    label = { Text("Rentang discovery (blok, 1.000–2.000.000)") },
+                                    singleLine = true
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Tampilkan token saldo 0", color = Muted, modifier = Modifier.weight(1f))
+                                    Switch(checked = showZeroBalances, onCheckedChange = { showZeroBalances = it })
+                                }
                                 Button(
                                     enabled = !scanning && walletAddress != null,
                                     onClick = {
@@ -154,10 +175,12 @@ private fun SparrowcryptApp() {
                                         scanning = true
                                         scanError = null
                                         scanWarnings.clear()
+                                        val selectedRange = blockRangeText.toLongOrNull()?.coerceIn(1_000L, 2_000_000L) ?: 50_000L
+                                        blockRangeText = selectedRange.toString()
                                         scanStatus = "Memulai koneksi RPC…"
                                         scope.launch {
                                             try {
-                                                val found = EvmScanner.scan(address, manualTokens.toList()) { status ->
+                                                val found = EvmScanner.scan(address, manualTokens.toList(), selectedRange) { status ->
                                                     scanStatus = status
                                                     if (status.startsWith("JARINGAN") || status.startsWith("Discovery log") || status.startsWith("Gagal membaca")) {
                                                         if (scanWarnings.size < 30) scanWarnings.add(status)
@@ -210,6 +233,22 @@ private fun SparrowcryptApp() {
                                     }
                                 }, modifier = Modifier.fillMaxWidth()) { Text("PERIKSA ELIGIBILITY") }
                                 Text(inspectStatus, color = Muted, fontSize = 11.sp)
+                                OutlinedButton(
+                                    enabled = !txBusy && inspectContract.matches(Regex("^0x[a-fA-F0-9]{40}$")),
+                                    onClick = {
+                                        txBusy = true
+                                        scope.launch {
+                                            try {
+                                                detectedClaimFunctions = EvmRecoveryEngine.detectCommonClaimFunctions(selectedChain, inspectContract.trim())
+                                                inspectStatus = if (detectedClaimFunctions.isEmpty())
+                                                    "Selector klaim umum tidak ditemukan pada bytecode. Ini bukan bukti kontrak tidak memiliki fungsi klaim."
+                                                else "Kandidat selector pada bytecode: ${detectedClaimFunctions.joinToString()}. Wajib cocokkan ABI resmi."
+                                            } catch (e: Exception) { inspectStatus = "Deteksi selector gagal: ${e.message}" }
+                                            finally { txBusy = false }
+                                        }
+                                    }, modifier = Modifier.fillMaxWidth()
+                                ) { Text("DETEKSI KANDIDAT FUNGSI CLAIM") }
+                                Text("Deteksi bytecode hanya heuristik; selector bisa tidak terlihat atau muncul sebagai data. Bukan bukti eligibility.", color = Color(0xFFFFC857), fontSize = 10.sp)
                                 Text("Tambah token manual (alamat kontrak ERC-20):", color = White, fontWeight = FontWeight.Bold)
                                 OutlinedTextField(value = manualTokenAddress, onValueChange = { manualTokenAddress = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Alamat kontrak token") }, singleLine = true)
                                 OutlinedButton(enabled = manualTokenAddress.isNotBlank() && !txBusy, onClick = {
@@ -238,7 +277,8 @@ private fun SparrowcryptApp() {
                                         try {
                                             val sim = EvmRecoveryEngine.simulate(selectedChain, owner, txTo, txValue, txData)
                                             txSimulation = sim
-                                            txStatus = "Simulasi sukses. Gas limit ${sim.gasLimit}; gas price ${sim.gasPrice}; biaya ${sim.estimatedFeeWei} wei."
+                                            val returnPreview = sim.callResult.take(130).ifBlank { "(kosong)" }
+                                            txStatus = "Simulasi sukses. Gas limit ${sim.gasLimit}; gas price ${sim.gasPrice}; biaya ${sim.estimatedFeeWei} wei. Return data eth_call: $returnPreview. Dekode jumlah token memerlukan ABI fungsi yang benar."
                                         } catch (e: Exception) { txSimulation = null; txStatus = "Simulasi gagal: ${e.message}" }
                                         finally { txBusy = false }
                                     }
@@ -261,7 +301,19 @@ private fun SparrowcryptApp() {
                                                 "REVERTED" -> "TRANSAKSI REVERTED di chain. Hash: ${sent.transactionHash}"
                                                 else -> "Masih pending / belum ada receipt setelah 60 detik. Periksa explorer dengan hash: ${sent.transactionHash}"
                                             }
-                                        } catch (e: Exception) { txStatus = "Signing/pengiriman gagal: ${e.message}" }
+                                            val historyLine = "${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())} | ${selectedChain.name} | ${receipt?.status ?: "PENDING"} | ${sent.transactionHash}"
+                                            txHistory.add(0, historyLine)
+                                            while (txHistory.size > 30) txHistory.removeAt(txHistory.lastIndex)
+                                            context.getSharedPreferences("sparrowcrypt_history", android.content.Context.MODE_PRIVATE)
+                                                .edit().putString("entries", txHistory.joinToString("\n")).apply()
+                                        } catch (e: Exception) {
+                                            txStatus = "Signing/pengiriman gagal: ${e.message}"
+                                            val failedLine = "${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())} | ${selectedChain.name} | FAILED | ${txHash ?: "belum ada hash"}"
+                                            txHistory.add(0, failedLine)
+                                            while (txHistory.size > 30) txHistory.removeAt(txHistory.lastIndex)
+                                            context.getSharedPreferences("sparrowcrypt_history", android.content.Context.MODE_PRIVATE)
+                                                .edit().putString("entries", txHistory.joinToString("\n")).apply()
+                                        }
                                         finally { txBusy = false }
                                     }
                                 }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB45309))) { Text("SAYA SETUJU — SIGN & KIRIM", color = White) }
@@ -339,7 +391,7 @@ private fun SparrowcryptApp() {
                             items(sorted) { item -> ScanResultCard(item, panel, accent) }
                         }
                         item {
-                            Text("Discovery mencari event ERC-20 Transfer dalam 50.000 blok terakhir per jaringan, per potongan 2.000 blok. Token manual dapat ditambahkan dari halaman Scan.", color = Muted, fontSize = 11.sp)
+                            Text("Discovery mencari event ERC-20 Transfer dalam ${blockRangeText} blok terakhir per jaringan, per potongan 2.000 blok. Token bersaldo 0 tetap dapat ditampilkan sebagai riwayat kontrak yang pernah terdeteksi; ini bukan bukti token pernah diklaim atau masih dapat dipulihkan.", color = Muted, fontSize = 11.sp)
                             scanWarnings.forEach { warning -> Text("• $warning", color = Color(0xFFFFC857), fontSize = 10.sp) }
                         }
                         item { OutlinedButton(enabled = !scanning && walletAddress != null, onClick = { page = Page.SCAN }, modifier = Modifier.fillMaxWidth()) { Text("KEMBALI KE PEMINDAIAN") } }
@@ -417,11 +469,35 @@ private fun SparrowcryptApp() {
                                         Text("• ${chain.name} — ${chain.nativeSymbol} (Chain ID ${chain.chainId})", color = Muted, fontSize = 12.sp)
                                         Text("RPC utama + ${chain.rpcFallbacks.size} fallback endpoint", color = Muted, fontSize = 10.sp)
                                     }
-                                    Text("Aplikasi mencoba endpoint cadangan otomatis saat RPC utama gagal. Hasil tetap bergantung pada provider publik.", color = Muted, fontSize = 11.sp)
+                                    OutlinedButton(enabled = !rpcChecking, onClick = {
+                                        rpcChecking = true
+                                        rpcHealth.clear()
+                                        scope.launch {
+                                            try {
+                                                EvmScanner.chains.forEach { chain ->
+                                                    EvmScanner.checkRpc(chain).forEach { rpcHealth.add("${chain.name}: $it") }
+                                                }
+                                            } finally { rpcChecking = false }
+                                        }
+                                    }, modifier = Modifier.fillMaxWidth()) { Text(if (rpcChecking) "MEMERIKSA RPC…" else "UJI STATUS SEMUA RPC") }
+                                    rpcHealth.forEach { result ->
+                                        val ok = result.contains(":OK:")
+                                        Text(result, color = if (ok) Green else Color(0xFFFF7777), fontSize = 10.sp)
+                                    }
+                                    Text("Aplikasi mencoba endpoint cadangan dan retry otomatis. Hasil tetap bergantung pada provider publik.", color = Muted, fontSize = 11.sp)
                                 }
                             }
                         }
-                        item { Text("Template claim membantu menyusun calldata, tetapi verifikasi ABI, eligibility proyek, proof resmi, dan pemindai kontrak global masih memerlukan pemeriksaan tambahan.", color = Muted, fontSize = 12.sp) }
+                        item {
+                            Card(colors = CardDefaults.cardColors(containerColor = panel), shape = RoundedCornerShape(16.dp)) {
+                                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("RIWAYAT TRANSAKSI", color = White, fontWeight = FontWeight.Bold)
+                                    if (txHistory.isEmpty()) Text("Belum ada transaksi tercatat.", color = Muted, fontSize = 11.sp)
+                                    else txHistory.forEach { Text(it, color = Muted, fontSize = 10.sp) }
+                                }
+                            }
+                        }
+                        item { Text("Template claim hanya menyusun calldata. Verifikasi ABI, eligibility, dan proof resmi tetap wajib. Indexer pihak ketiga dan biometrik belum dikonfigurasi pada build ini.", color = Muted, fontSize = 12.sp) }
                     }
                 }
                 notice?.let { message ->

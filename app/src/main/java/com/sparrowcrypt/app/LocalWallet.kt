@@ -2,7 +2,6 @@ package com.sparrowcrypt.app
 
 import android.content.Context
 import android.net.Uri
-import org.web3j.crypto.Bip39Wallet
 import org.web3j.crypto.Credentials
 import org.web3j.crypto.WalletUtils
 import org.web3j.crypto.MnemonicUtils

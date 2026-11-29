@@ -415,8 +415,13 @@ private fun SparrowcryptApp() {
                                                     walletAddressToShow = created.address
                                                     mnemonicToShow = created.mnemonic
                                                     password = ""
-                                                } catch (e: Exception) { notice = e.message ?: "Wallet gagal dibuat." }
-                                                finally { creatingWallet = false }
+                                                } catch (e: Exception) {
+                                                    notice = e.message ?: "Wallet gagal dibuat."
+                                                } catch (e: LinkageError) {
+                                                    notice = "Komponen kriptografi Android gagal dimuat (${e.javaClass.simpleName}). Periksa build APK dan laporkan pesan ini."
+                                                } finally {
+                                                    creatingWallet = false
+                                                }
                                             }
                                         }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = accent)) {
                                             if (creatingWallet) CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Black) else Text("BUAT WALLET", color = Black, fontWeight = FontWeight.Bold)

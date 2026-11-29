@@ -264,9 +264,30 @@ private fun SparrowcryptApp() {
                         }
                         item { FlowArrow() }
                         item {
-                            FlowCard("Claim / Recovery Engine", "Pemeriksaan sebelum transaksi", panel) {
-                                Text("Alur transaksi tersedia: eth_call read-only, eth_estimateGas untuk simulasi, lalu signing lokal dan broadcast setelah persetujuan eksplisit. Hasil call bukan bukti hak klaim.", color = Muted, fontSize = 13.sp)
-                                Text("Buka Eligibility & Recovery Checker untuk mengisi kontrak, calldata, tujuan, dan nilai transaksi.", color = accent, fontSize = 12.sp)
+                            FlowCard("Claim / Recovery Engine", "Template calldata umum dengan pemeriksaan manual", panel) {
+                                Text("Pilih pola fungsi yang sesuai ABI kontrak. Template hanya menyusun calldata; tidak menjamin eligibility.", color = Muted, fontSize = 12.sp)
+                                Box {
+                                    OutlinedButton(onClick = { claimMenu = true }, modifier = Modifier.fillMaxWidth()) { Text(claimTemplate); Spacer(Modifier.weight(1f)); Icon(Icons.Default.ArrowDropDown, null) }
+                                    DropdownMenu(expanded = claimMenu, onDismissRequest = { claimMenu = false }) {
+                                        EvmRecoveryEngine.claimTemplates.forEach { template ->
+                                            DropdownMenuItem(text = { Text(template) }, onClick = { claimTemplate = template; claimMenu = false })
+                                        }
+                                    }
+                                }
+                                OutlinedTextField(value = claimArgs, onValueChange = { claimArgs = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Argumen template") })
+                                Text(if (claimTemplate.startsWith("Merkle")) "Format: index,address,amount,proof1;proof2;... (proof 32-byte hex)" else "Argumen angka/alamat dipisahkan koma. claim() tidak membutuhkan argumen.", color = Muted, fontSize = 10.sp)
+                                Button(enabled = walletAddress != null && inspectContract.matches(Regex("^0x[a-fA-F0-9]{40}$")), onClick = {
+                                    try {
+                                        val data = EvmRecoveryEngine.buildClaimCalldata(claimTemplate, claimArgs, walletAddress!!)
+                                        inspectCalldata = data
+                                        txData = data
+                                        txTo = inspectContract
+                                        txSimulation = null
+                                        txStatus = "Calldata dibuat. Jalankan pemeriksaan dan simulasi sebelum signing."
+                                        notice = "Calldata berhasil dibuat. Ini belum membuktikan eligibility."
+                                    } catch (e: Exception) { notice = "Gagal membuat calldata: ${e.message}" }
+                                }, modifier = Modifier.fillMaxWidth()) { Text("BUAT CALLDATA DARI TEMPLATE") }
+                                Text("Merkle proof harus diperoleh dari sumber resmi proyek. Template tidak membuat atau menebak proof.", color = Color(0xFFFFC857), fontSize = 11.sp)
                             }
                         }
                         item { FlowArrow() }

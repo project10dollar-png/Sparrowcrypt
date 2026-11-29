@@ -469,9 +469,9 @@ private fun SparrowcryptApp(previousCrash: String? = null) {
                                                     mnemonicToShow = created.mnemonic
                                                     password = ""
                                                 } catch (e: Exception) {
-                                                    notice = e.message ?: "Wallet gagal dibuat."
+                                                    startupErrorDialog = CrashReporter.describe(e, "wallet-create")
                                                 } catch (e: LinkageError) {
-                                                    notice = "Komponen kriptografi Android gagal dimuat (${e.javaClass.simpleName}). Periksa build APK dan laporkan pesan ini."
+                                                    startupErrorDialog = CrashReporter.describe(e, "wallet-crypto-linkage")
                                                 } finally {
                                                     creatingWallet = false
                                                 }

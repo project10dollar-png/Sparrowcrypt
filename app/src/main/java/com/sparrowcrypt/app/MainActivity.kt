@@ -154,6 +154,7 @@ private fun SparrowcryptApp(previousCrash: String? = null) {
     var password by remember { mutableStateOf("") }
     var creatingWallet by remember { mutableStateOf(false) }
     var mnemonicToShow by remember { mutableStateOf<String?>(null) }
+    var mnemonicConfirmation by remember { mutableStateOf("") }
     var walletAddressToShow by remember { mutableStateOf<String?>(null) }
     var inspectContract by remember { mutableStateOf("") }
     var inspectCalldata by remember { mutableStateOf("0x") }
@@ -652,16 +653,33 @@ private fun SparrowcryptApp(previousCrash: String? = null) {
     if (mnemonicToShow != null) {
         AlertDialog(
             onDismissRequest = {},
-            title = { Text("Recovery phrase — simpan sekarang") },
+            title = { Text("Recovery phrase — verifikasi backup") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Alamat: ${walletAddressToShow.orEmpty()}", fontSize = 11.sp)
                     Text(mnemonicToShow.orEmpty(), fontWeight = FontWeight.Bold)
-                    Text("Phrase ini hanya ditampilkan saat wallet dibuat. Tulis dan simpan secara offline. Jangan kirim kepada siapa pun.", color = Color(0xFFB45309), fontSize = 12.sp)
+                    Text("Catat 12 kata ini secara offline. Untuk memastikan backup benar, masukkan kembali seluruh phrase di bawah. Jangan kirim kepada siapa pun.", color = Color(0xFFB45309), fontSize = 12.sp)
+                    OutlinedTextField(
+                        value = mnemonicConfirmation,
+                        onValueChange = { mnemonicConfirmation = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Ketik ulang 12 kata recovery phrase") }
+                    )
+                    if (mnemonicConfirmation.isNotBlank() &&
+                        mnemonicConfirmation.trim().lowercase().split(Regex("\\s+")).joinToString(" ") != mnemonicToShow.orEmpty()) {
+                        Text("Phrase belum cocok.", color = Color(0xFFFF6B6B), fontSize = 11.sp)
+                    }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { mnemonicToShow = null; walletAddressToShow = null }) { Text("SUDAH SAYA SIMPAN") }
+                TextButton(
+                    enabled = mnemonicConfirmation.trim().lowercase().split(Regex("\\s+")).joinToString(" ") == mnemonicToShow.orEmpty(),
+                    onClick = {
+                        mnemonicToShow = null
+                        walletAddressToShow = null
+                        mnemonicConfirmation = ""
+                    }
+                ) { Text("BACKUP SUDAH DIVERIFIKASI") }
             }
         )
     }

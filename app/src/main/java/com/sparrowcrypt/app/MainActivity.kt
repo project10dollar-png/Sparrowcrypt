@@ -604,6 +604,30 @@ private fun SparrowcryptApp(previousCrash: String? = null) {
                             }
                         }
                         item {
+                            var updateBusy by remember { mutableStateOf(false) }
+                            var updateMessage by remember { mutableStateOf("Periksa GitHub Releases untuk mendapatkan APK debug terbaru.") }
+                            FlowCard("PEMBARUAN APLIKASI", "Unduh dan pasang versi Sparrowcrypt terbaru", panel) {
+                                Text(updateMessage, color = Muted, fontSize = 12.sp)
+                                Button(enabled = !updateBusy, onClick = {
+                                    updateBusy = true
+                                    updateMessage = "Memeriksa rilis terbaru dan mengunduh APK…"
+                                    scope.launch {
+                                        try {
+                                            updateMessage = withContext(Dispatchers.IO) {
+                                                SparrowcryptUpdater.checkDownloadAndInstall(context)
+                                            }
+                                        } catch (e: Exception) {
+                                            updateMessage = "Pembaruan gagal: " + (e.message ?: "kesalahan tidak diketahui")
+                                        } finally { updateBusy = false }
+                                    }
+                                }, modifier = Modifier.fillMaxWidth()) {
+                                    if (updateBusy) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                    else Text("PERIKSA & PERBARUI APK")
+                                }
+                                Text("Pemasangan memerlukan persetujuan Android. Jika diminta, izinkan pemasangan aplikasi dari Sparrowcrypt.", color = Color(0xFFFFC857), fontSize = 11.sp)
+                            }
+                        }
+                        item {
                             Card(colors = CardDefaults.cardColors(containerColor = panel), shape = RoundedCornerShape(16.dp)) {
                                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                                     Text("JARINGAN AKTIF", color = White, fontWeight = FontWeight.Bold)

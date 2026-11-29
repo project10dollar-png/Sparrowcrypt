@@ -76,7 +76,7 @@ object EvmRecoveryEngine {
                 require(address(account)) { "Alamat akun tidak valid." }
                 val amount = args[2].toBigIntegerOrNull() ?: throw IllegalArgumentException("Amount tidak valid.")
                 val proofs = if (args[3].isBlank() || args[3] == "-") emptyList() else args[3].split(";").map { it.trim() }
-                require(proofs.size <= 64 && proofs.all { it.matches(Regex("^0x?[0-9a-fA-F]{64}$")) }) {
+                require(proofs.size <= 64 && proofs.all { it.matches(Regex("^(0x)?[0-9a-fA-F]{64}$")) }) {
                     "Setiap proof harus berupa 32-byte hex, dipisahkan titik koma."
                 }
                 val offset = BigInteger.valueOf(128)

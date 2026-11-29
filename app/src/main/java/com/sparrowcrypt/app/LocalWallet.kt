@@ -89,10 +89,24 @@ object LocalWallet {
         require(MnemonicUtils.validateMnemonic(normalized)) {
             "Recovery phrase tidak valid atau checksum BIP-39 tidak cocok."
         }
-        val credentials = WalletUtils.loadBip39Credentials(password, normalized)
-        val fileName = WalletUtils.generateWalletFile(password, credentials.ecKeyPair, walletDirectory(context), false)
-        saveReference(context, fileName, credentials.address)
-        return CreatedWallet(credentials.address, normalized, fileName)
+        val directory = walletDirectory(context)
+        var createdFile: File? = null
+        try {
+            val credentials = WalletUtils.loadBip39Credentials(password, normalized)
+            val fileName = WalletUtils.generateWalletFile(password, credentials.ecKeyPair, directory, false)
+            val keystore = File(directory, fileName)
+            createdFile = keystore
+            require(keystore.isFile && keystore.length() > 0L) {
+                "Keystore hasil import tidak berhasil disimpan."
+            }
+            if (!saveReference(context, fileName, credentials.address)) {
+                throw IOException("Wallet tervalidasi, tetapi referensi wallet aktif gagal disimpan.")
+            }
+            return CreatedWallet(credentials.address, normalized, fileName)
+        } catch (e: Exception) {
+            createdFile?.delete()
+            throw e
+        }
     }
 
     fun importEncryptedKeystore(context: Context, password: String, source: Uri): String {
@@ -106,9 +120,19 @@ object LocalWallet {
             val credentials = WalletUtils.loadCredentials(password, temporary.absolutePath)
             val targetName = "imported-${UUID.randomUUID()}.json"
             val target = File(walletDirectory(context), targetName)
-            temporary.copyTo(target, overwrite = false)
-            saveReference(context, target.name, credentials.address)
-            return credentials.address
+            try {
+                temporary.copyTo(target, overwrite = false)
+                require(target.isFile && target.length() > 0L) {
+                    "File keystore gagal disalin ke penyimpanan privat."
+                }
+                if (!saveReference(context, target.name, credentials.address)) {
+                    throw IOException("Keystore valid, tetapi referensi wallet aktif gagal disimpan.")
+                }
+                return credentials.address
+            } catch (e: Exception) {
+                target.delete()
+                throw e
+            }
         } finally {
             temporary.delete()
         }

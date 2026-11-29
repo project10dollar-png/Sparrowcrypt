@@ -34,5 +34,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.web3j:core:4.12.3-android")
+    implementation("org.web3j:crypto:4.12.3")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

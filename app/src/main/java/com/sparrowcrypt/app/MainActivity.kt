@@ -153,17 +153,23 @@ private fun SparrowcryptApp() {
                                         val address = walletAddress ?: return@Button
                                         scanning = true
                                         scanError = null
+                                        scanWarnings.clear()
                                         scanStatus = "Memulai koneksi RPC…"
                                         scope.launch {
                                             try {
-                                                val found = EvmScanner.scan(address) { status -> scanStatus = status }
+                                                val found = EvmScanner.scan(address, manualTokens.toList()) { status ->
+                                                    scanStatus = status
+                                                    if (status.startsWith("JARINGAN") || status.startsWith("Discovery log") || status.startsWith("Gagal membaca")) {
+                                                        if (scanWarnings.size < 30) scanWarnings.add(status)
+                                                    }
+                                                }
                                                 results.clear()
                                                 results.addAll(found)
-                                                scanStatus = "Selesai: ${found.size} aset diperiksa pada ${EvmScanner.chains.size} jaringan."
+                                                scanStatus = "Selesai: ${found.size} aset diperiksa; ${scanWarnings.size} peringatan RPC/discovery."
                                                 page = Page.RESULTS
                                             } catch (e: Exception) {
                                                 scanError = e.message ?: "Pemindaian gagal."
-                                                scanStatus = "Pemindaian gagal"
+                                                scanStatus = "Pemindaian gagal: ${scanError}"
                                             } finally { scanning = false }
                                         }
                                     },

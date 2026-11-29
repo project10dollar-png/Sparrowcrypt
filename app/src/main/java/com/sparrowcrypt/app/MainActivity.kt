@@ -413,12 +413,15 @@ private fun SparrowcryptApp() {
                             Card(colors = CardDefaults.cardColors(containerColor = panel), shape = RoundedCornerShape(16.dp)) {
                                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                                     Text("JARINGAN AKTIF", color = White, fontWeight = FontWeight.Bold)
-                                    EvmScanner.chains.forEach { Text("• ${it.name} — ${it.nativeSymbol} (Chain ID ${it.chainId})", color = Muted, fontSize = 12.sp) }
-                                    Text("RPC publik digunakan untuk pembacaan saldo. Endpoint dapat mengalami rate limit atau gangguan.", color = Muted, fontSize = 11.sp)
+                                    EvmScanner.chains.forEach { chain ->
+                                        Text("• ${chain.name} — ${chain.nativeSymbol} (Chain ID ${chain.chainId})", color = Muted, fontSize = 12.sp)
+                                        Text("RPC utama + ${chain.rpcFallbacks.size} fallback endpoint", color = Muted, fontSize = 10.sp)
+                                    }
+                                    Text("Aplikasi mencoba endpoint cadangan otomatis saat RPC utama gagal. Hasil tetap bergantung pada provider publik.", color = Muted, fontSize = 11.sp)
                                 }
                             }
                         }
-                        item { Text("Versi ini belum memiliki transaksi claim, estimasi gas transaksi, integrasi exchange, atau pemindai kontrak global.", color = Muted, fontSize = 12.sp) }
+                        item { Text("Template claim membantu menyusun calldata, tetapi verifikasi ABI, eligibility proyek, proof resmi, dan pemindai kontrak global masih memerlukan pemeriksaan tambahan.", color = Muted, fontSize = 12.sp) }
                     }
                 }
                 notice?.let { message ->

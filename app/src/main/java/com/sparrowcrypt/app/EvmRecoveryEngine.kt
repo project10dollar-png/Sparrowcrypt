@@ -3,10 +3,9 @@ package com.sparrowcrypt.app
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
-import org.web3j.crypto.Hash
+import org.bouncycastle.jcajce.provider.digest.Keccak
 import org.web3j.crypto.RawTransaction
 import org.web3j.crypto.TransactionEncoder
-import org.web3j.utils.Numeric
 import java.math.BigInteger
 import kotlinx.coroutines.delay
 
@@ -46,8 +45,10 @@ object EvmRecoveryEngine {
         require(value.signum() >= 0 && value.bitLength() <= 256) { "Argumen uint256 tidak valid." }
         return value.toString(16).padStart(64, '0')
     }
+    private fun bytesToHex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
     private fun selector(signature: String): String =
-        Numeric.toHexStringNoPrefix(Hash.sha3(signature.toByteArray(Charsets.UTF_8)).copyOfRange(0, 4))
+        bytesToHex(Keccak.Digest256().digest(signature.toByteArray(Charsets.UTF_8)).copyOfRange(0, 4))
 
     fun buildClaimCalldata(template: String, arguments: String, walletAddress: String): String {
         val args = arguments.split(",").map { it.trim() }.filter { it.isNotEmpty() }
@@ -144,7 +145,7 @@ object EvmRecoveryEngine {
             nonce, fresh.gasPrice, fresh.gasLimit, to, valueWei.toBigInteger(), cleanHex(calldata)
         )
         val signed = TransactionEncoder.signMessage(rawTx, chain.chainId, credentials)
-        val raw = Numeric.toHexString(signed)
+        val raw = "0x" + bytesToHex(signed)
         val hash = EvmScanner.rpcCall(chain, "eth_sendRawTransaction", JSONArray().put(raw))
         return TxReceipt(hash)
     }

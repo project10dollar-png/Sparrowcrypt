@@ -2,6 +2,8 @@ package com.sparrowcrypt.app
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -64,6 +66,26 @@ private fun SparrowcryptApp() {
     var creatingWallet by remember { mutableStateOf(false) }
     var mnemonicToShow by remember { mutableStateOf<String?>(null) }
     var walletAddressToShow by remember { mutableStateOf<String?>(null) }
+    var inspectContract by remember { mutableStateOf("") }
+    var inspectCalldata by remember { mutableStateOf("0x") }
+    var inspectStatus by remember { mutableStateOf("Masukkan kontrak dan calldata.") }
+    var txTo by remember { mutableStateOf("") }
+    var txValue by remember { mutableStateOf("0") }
+    var txData by remember { mutableStateOf("0x") }
+    var txPassword by remember { mutableStateOf("") }
+    var txStatus by remember { mutableStateOf("Belum disimulasikan.") }
+    var txSimulation by remember { mutableStateOf<TxSimulation?>(null) }
+    var txBusy by remember { mutableStateOf(false) }
+    var selectedChain by remember { mutableStateOf(EvmScanner.chains.first()) }
+    var chainMenu by remember { mutableStateOf(false) }
+    val backupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) scope.launch {
+            try {
+                withContext(Dispatchers.IO) { LocalWallet.exportEncryptedKeystore(context, uri) }
+                notice = "Backup keystore terenkripsi berhasil diekspor."
+            } catch (e: Exception) { notice = e.message ?: "Ekspor backup gagal." }
+        }
+    }
 
     val bg = if (purpleTheme) PurpleBg else Black
     val panel = if (purpleTheme) PanelPurple else PanelBlack
@@ -141,7 +163,60 @@ private fun SparrowcryptApp() {
                         item { FlowArrow() }
                         item {
                             FlowCard("Eligibility & Recovery Checker", "Pemeriksaan saldo dan kandidat token", panel) {
-                                Text("Pemindaian saat ini membaca saldo native dan token ERC-20 yang tercantum dalam registry aplikasi. Saldo bukan bukti hak klaim.", color = Muted, fontSize = 13.sp)
+                                Text("Pemeriksaan kontrak sembarang (eth_call):", color = White, fontWeight = FontWeight.Bold)
+                                Box {
+                                    OutlinedButton(onClick = { chainMenu = true }, modifier = Modifier.fillMaxWidth()) { Text(selectedChain.name); Spacer(Modifier.weight(1f)); Icon(Icons.Default.ArrowDropDown, null) }
+                                    DropdownMenu(expanded = chainMenu, onDismissRequest = { chainMenu = false }) {
+                                        EvmScanner.chains.forEach { chain -> DropdownMenuItem(text = { Text(chain.name) }, onClick = { selectedChain = chain; chainMenu = false; txSimulation = null }) }
+                                    }
+                                }
+                                OutlinedTextField(value = inspectContract, onValueChange = { inspectContract = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Alamat kontrak") }, singleLine = true)
+                                OutlinedTextField(value = inspectCalldata, onValueChange = { inspectCalldata = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Calldata hex") })
+                                Button(enabled = !txBusy && walletAddress != null, onClick = {
+                                    val owner = walletAddress ?: return@Button
+                                    txBusy = true
+                                    scope.launch {
+                                        try {
+                                            val checked = EvmRecoveryEngine.checkEligibility(selectedChain, inspectContract, owner, inspectCalldata)
+                                            inspectStatus = if (checked.success) "Call berhasil: ${checked.returnData.take(120)}. ${checked.explanation}" else "Call gagal: ${checked.explanation}"
+                                        } catch (e: Exception) { inspectStatus = e.message ?: "Pemeriksaan gagal." }
+                                        finally { txBusy = false }
+                                    }
+                                }, modifier = Modifier.fillMaxWidth()) { Text("PERIKSA ELIGIBILITY") }
+                                Text(inspectStatus, color = Muted, fontSize = 11.sp)
+                                Divider(color = Muted.copy(alpha = 0.3f))
+                                Text("Simulasi dan signing transaksi", color = White, fontWeight = FontWeight.Bold)
+                                OutlinedTextField(value = txTo, onValueChange = { txTo = it; txSimulation = null }, modifier = Modifier.fillMaxWidth(), label = { Text("Alamat tujuan / kontrak") }, singleLine = true)
+                                OutlinedTextField(value = txValue, onValueChange = { txValue = it; txSimulation = null }, modifier = Modifier.fillMaxWidth(), label = { Text("Nilai native coin (wei)") }, singleLine = true)
+                                OutlinedTextField(value = txData, onValueChange = { txData = it; txSimulation = null }, modifier = Modifier.fillMaxWidth(), label = { Text("Calldata transaksi (hex)") })
+                                Button(enabled = !txBusy && walletAddress != null, onClick = {
+                                    val owner = walletAddress ?: return@Button
+                                    txBusy = true
+                                    scope.launch {
+                                        try {
+                                            val sim = EvmRecoveryEngine.simulate(selectedChain, owner, txTo, txValue, txData)
+                                            txSimulation = sim
+                                            txStatus = "Simulasi sukses. Gas limit ${sim.gasLimit}; gas price ${sim.gasPrice}; biaya ${sim.estimatedFeeWei} wei."
+                                        } catch (e: Exception) { txSimulation = null; txStatus = "Simulasi gagal: ${e.message}" }
+                                        finally { txBusy = false }
+                                    }
+                                }, modifier = Modifier.fillMaxWidth()) { Text("SIMULASIKAN TRANSAKSI") }
+                                Text(txStatus, color = Muted, fontSize = 11.sp)
+                                OutlinedTextField(value = txPassword, onValueChange = { txPassword = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Kata sandi wallet") }, singleLine = true)
+                                Button(enabled = !txBusy && txSimulation != null && txPassword.isNotBlank(), onClick = {
+                                    val sim = txSimulation ?: return@Button
+                                    txBusy = true
+                                    scope.launch {
+                                        try {
+                                            val sent = EvmRecoveryEngine.signAndBroadcast(selectedChain, context, txPassword, txTo, txValue, txData, sim)
+                                            txStatus = "Transaksi terkirim: ${sent.transactionHash}"
+                                            txPassword = ""
+                                            txSimulation = null
+                                        } catch (e: Exception) { txStatus = "Signing/pengiriman gagal: ${e.message}" }
+                                        finally { txBusy = false }
+                                    }
+                                }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB45309))) { Text("SAYA SETUJU — SIGN & KIRIM", color = White) }
+                                Text("Signing lokal. Periksa jaringan, tujuan, calldata, nilai, dan biaya. eth_call sukses bukan bukti hak klaim.", color = Color(0xFFFFC857), fontSize = 11.sp)
                             }
                         }
                         item { FlowArrow() }
@@ -226,7 +301,8 @@ private fun SparrowcryptApp() {
                                         Text("Wallet aktif", color = White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                                         Text(walletAddress!!, color = accent, fontSize = 12.sp)
                                         Text("Keystore terenkripsi disimpan di direktori privat aplikasi. Jangan hapus data aplikasi sebelum membuat backup aman.", color = Muted, fontSize = 12.sp)
-                                        OutlinedButton(onClick = { notice = "Jangan bagikan seed phrase atau private key. Fitur ekspor backup terenkripsi belum tersedia." }, modifier = Modifier.fillMaxWidth()) { Text("BACKUP WALLET") }
+                                        OutlinedButton(onClick = { backupLauncher.launch("sparrowcrypt-keystore.json") }, modifier = Modifier.fillMaxWidth()) { Text("EKSPOR BACKUP KEYSTORE TERENKRIPSI") }
+                                        Text("Keystore tetap dienkripsi dengan kata sandi wallet. Simpan file dan kata sandi secara terpisah.", color = Color(0xFFFFC857), fontSize = 11.sp)
                                         Button(onClick = { page = Page.SCAN }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text("PINDAI WALLET INI", color = Black) }
                                     }
                                 }

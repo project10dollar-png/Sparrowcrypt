@@ -151,7 +151,7 @@ private fun SparrowcryptApp(previousCrash: String? = null) {
         startupErrorDialog = CrashReporter.describe(error, "startup")
         null
     }) }
-    var scanAddress by remember(walletAddress) { mutableStateOf(walletAddress.orEmpty()) }
+    var scanAddress by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var creatingWallet by remember { mutableStateOf(false) }
     var mnemonicToShow by remember { mutableStateOf<String?>(null) }
@@ -160,7 +160,7 @@ private fun SparrowcryptApp(previousCrash: String? = null) {
     var inspectContract by remember { mutableStateOf("") }
     var inspectCalldata by remember { mutableStateOf("0x") }
     var inspectStatus by remember { mutableStateOf("Masukkan kontrak dan calldata.") }
-    var allowanceOwner by remember(walletAddress) { mutableStateOf(walletAddress.orEmpty()) }
+    var allowanceOwner by remember { mutableStateOf("") }
     var allowanceToken by remember { mutableStateOf("") }
     var allowanceSpender by remember { mutableStateOf("") }
     var allowanceStatus by remember { mutableStateOf("Masukkan alamat token dan spender untuk membaca allowance.") }

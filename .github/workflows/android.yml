@@ -35,8 +35,6 @@ jobs:
       - name: Install Android SDK packages
         shell: bash
         run: |
-          # sdkmanager may close stdin after reading all licenses; with pipefail,
-          # the resulting SIGPIPE from yes must not fail the job.
           set +o pipefail
           yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses
           sdk_status=${PIPESTATUS[1]}
@@ -57,8 +55,36 @@ jobs:
           mkdir -p "$HOME/.android"
           echo "$SPARROWCRYPT_DEBUG_KEYSTORE_BASE64" | base64 --decode > "$HOME/.android/debug.keystore"
           chmod 600 "$HOME/.android/debug.keystore"
+      - name: Show resolved Web3j runtime dependencies
+        run: gradle :app:dependencies --configuration debugRuntimeClasspath
       - name: Build debug APK
         run: gradle assembleDebug
+      - name: Verify required Web3j classes are packaged
+        shell: bash
+        run: |
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          DEXDUMP="$(find "$ANDROID_HOME/build-tools" -type f -name dexdump | sort -V | tail -n 1)"
+          if [ -z "$DEXDUMP" ]; then
+            echo "dexdump was not found; cannot verify runtime classes."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/apk-dex"
+          found_hash=false
+          found_mnemonic=false
+          while IFS= read -r dex; do
+            unzip -p "$APK" "$dex" > "$RUNNER_TEMP/apk-dex/$(basename "$dex")"
+            if "$DEXDUMP" -l plain "$RUNNER_TEMP/apk-dex/$(basename "$dex")" | grep -Fq "Lorg/web3j/crypto/Hash;"; then
+              found_hash=true
+            fi
+            if "$DEXDUMP" -l plain "$RUNNER_TEMP/apk-dex/$(basename "$dex")" | grep -Fq "Lorg/web3j/crypto/MnemonicUtils;"; then
+              found_mnemonic=true
+            fi
+          done < <(unzip -Z1 "$APK" | grep -E '^classes([0-9]+)?[.]dex$')
+          if [ "$found_hash" != true ] || [ "$found_mnemonic" != true ]; then
+            echo "Required Web3j classes are missing from the APK (Hash=$found_hash, MnemonicUtils=$found_mnemonic)."
+            exit 1
+          fi
+          echo "Verified: Hash and MnemonicUtils are packaged in the APK."
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:

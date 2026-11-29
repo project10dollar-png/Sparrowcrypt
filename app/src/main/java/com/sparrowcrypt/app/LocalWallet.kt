@@ -17,7 +17,7 @@ object LocalWallet {
         require(password.length >= 10) { "Gunakan kata sandi minimal 10 karakter." }
         val directory = File(context.filesDir, "wallet").apply { mkdirs() }
         val wallet: Bip39Wallet = WalletUtils.generateBip39Wallet(password, directory)
-        val credentials: Credentials = WalletUtils.loadBip39Credentials(password, wallet.filename)
+        val credentials: Credentials = WalletUtils.loadBip39Credentials(password, wallet.mnemonic)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(FILE_KEY, wallet.filename)
             .putString(ADDRESS_KEY, credentials.address)

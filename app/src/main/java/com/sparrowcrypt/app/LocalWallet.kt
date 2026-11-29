@@ -5,6 +5,7 @@ import org.web3j.crypto.Bip39Wallet
 import org.web3j.crypto.Credentials
 import org.web3j.crypto.WalletUtils
 import java.io.File
+import android.net.Uri
 
 data class CreatedWallet(val address: String, val mnemonic: String, val fileName: String)
 
@@ -27,6 +28,16 @@ object LocalWallet {
 
     fun address(context: Context): String? =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(ADDRESS_KEY, null)
+
+    fun exportEncryptedKeystore(context: Context, destination: Uri) {
+        val file = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(FILE_KEY, null)
+            ?: throw IllegalStateException("Wallet belum dibuat.")
+        val source = File(context.filesDir, "wallet/$file")
+        require(source.exists() && source.length() > 0) { "File keystore tidak ditemukan." }
+        context.contentResolver.openOutputStream(destination, "w")?.use { output ->
+            source.inputStream().use { input -> input.copyTo(output) }
+        } ?: throw IllegalStateException("Tidak dapat membuka lokasi backup.")
+    }
 
     fun unlock(context: Context, password: String): Credentials {
         val file = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(FILE_KEY, null)

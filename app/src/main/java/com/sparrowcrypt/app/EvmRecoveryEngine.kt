@@ -91,6 +91,62 @@ object EvmRecoveryEngine {
         return "0x" + call
     }
 
+    /**
+     * Verifies the Uniswap MerkleDistributor packed leaf format:
+     * keccak256(abi.encodePacked(index, account, amount)), then sorted-pair hashing.
+     * Other projects often use a different leaf encoding and must not use this verifier.
+     */
+    fun verifyUniswapMerkleProof(
+        index: BigInteger,
+        account: String,
+        amount: BigInteger,
+        proof: List<String>,
+        merkleRoot: String
+    ): Boolean {
+        require(address(account)) { "Alamat wallet tidak valid." }
+        require(index.signum() >= 0 && index.bitLength() <= 256) { "Index uint256 tidak valid." }
+        require(amount.signum() >= 0 && amount.bitLength() <= 256) { "Amount uint256 tidak valid." }
+        require(proof.size <= 64 && proof.all { it.matches(Regex("^(0x)?[0-9a-fA-F]{64}$")) }) {
+            "Proof harus berupa daftar hash 32-byte hex."
+        }
+        require(merkleRoot.matches(Regex("^(0x)?[0-9a-fA-F]{64}$"))) { "Merkle root harus 32-byte hex." }
+
+        val packedLeaf = word(index) + account.removePrefix("0x").lowercase() + word(amount)
+        var node = Keccak.Digest256().digest(hexToBytes(packedLeaf))
+        proof.forEach { siblingHex ->
+            val sibling = hexToBytes(siblingHex.removePrefix("0x"))
+            val left = if (compareBytes(node, sibling) <= 0) node else sibling
+            val right = if (left === node) sibling else node
+            node = Keccak.Digest256().digest(left + right)
+        }
+        return bytesToHex(node).equals(merkleRoot.removePrefix("0x"), true)
+    }
+
+    private fun hexToBytes(value: String): ByteArray =
+        ByteArray(value.length / 2) { i -> value.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
+
+    private fun compareBytes(a: ByteArray, b: ByteArray): Int {
+        for (i in a.indices) {
+            val diff = (a[i].toInt() and 0xff) - (b[i].toInt() and 0xff)
+            if (diff != 0) return diff
+        }
+        return 0
+    }
+
+    suspend fun detectCommonClaimFunctions(chain: ChainConfig, contract: String): List<String> {
+        require(address(contract)) { "Alamat kontrak tidak valid." }
+        val bytecode = EvmScanner.rpcCall(chain, "eth_getCode", JSONArray().put(contract).put("latest"))
+            .removePrefix("0x").lowercase()
+        if (bytecode.isBlank()) return emptyList()
+        val signatures = listOf(
+            "claim()", "claim(uint256)", "claim(address)", "claim(address,uint256)",
+            "claimAll()", "redeem(uint256)", "claim(uint256,address,uint256,bytes32[])"
+        )
+        return signatures.filter { signature ->
+            bytecode.contains(selector(signature).lowercase())
+        }
+    }
+
     suspend fun checkEligibility(chain: ChainConfig, contract: String, from: String, calldata: String): EligibilityResult {
         require(address(contract) && address(from)) { "Alamat kontrak atau wallet tidak valid." }
         val data = cleanHex(calldata)

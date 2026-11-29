@@ -42,6 +42,8 @@ private fun SparrowcryptApp() {
     var page by remember { mutableStateOf(Page.SCAN) }
     var purpleTheme by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var resultSort by remember { mutableStateOf("Terbaru") }
+    var sortMenuExpanded by remember { mutableStateOf(false) }
 
     val bg = if (purpleTheme) PurpleBg else Black
     val panel = if (purpleTheme) PanelPurple else PanelBlack
@@ -146,6 +148,52 @@ private fun SparrowcryptApp() {
                                     StatusTile("Not recoverable", "0", Color(0xFFFF7777), panel, Modifier.weight(1f))
                                 }
                             }
+                        }
+                        item {
+                            Text("URUTKAN HASIL", color = White, fontSize = 14.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                            Box {
+                                OutlinedButton(
+                                    onClick = { sortMenuExpanded = true },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Default.Sort, null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Urutan: $resultSort")
+                                    Spacer(Modifier.weight(1f))
+                                    Icon(Icons.Default.ArrowDropDown, null)
+                                }
+                                DropdownMenu(
+                                    expanded = sortMenuExpanded,
+                                    onDismissRequest = { sortMenuExpanded = false }
+                                ) {
+                                    listOf(
+                                        "Saldo terbesar",
+                                        "Saldo terkecil",
+                                        "Terbaru",
+                                        "Terlama"
+                                    ).forEach { option ->
+                                        DropdownMenuItem(
+                                            text = { Text(option) },
+                                            onClick = {
+                                                resultSort = option
+                                                sortMenuExpanded = false
+                                            },
+                                            leadingIcon = {
+                                                if (resultSort == option) Icon(Icons.Default.Check, null)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                when (resultSort) {
+                                    "Saldo terbesar" -> "Token dengan jumlah saldo/estimasi nilai tertinggi ditampilkan lebih dahulu."
+                                    "Saldo terkecil" -> "Token dengan jumlah saldo/estimasi nilai terendah ditampilkan lebih dahulu."
+                                    "Terlama" -> "Hasil pemindaian paling lama ditampilkan lebih dahulu."
+                                    else -> "Hasil pemindaian paling baru ditampilkan lebih dahulu."
+                                },
+                                color = Muted, fontSize = 12.sp
+                            )
                         }
                         item {
                             Text("DAPAT DIPULIHKAN", color = Green, fontSize = 14.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)

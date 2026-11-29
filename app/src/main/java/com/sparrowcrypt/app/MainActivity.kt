@@ -371,6 +371,20 @@ private fun SparrowcryptApp() {
                                         Text("Keystore tetap dienkripsi dengan kata sandi wallet. Simpan file dan kata sandi secara terpisah.", color = Color(0xFFFFC857), fontSize = 11.sp)
                                         Button(onClick = { page = Page.SCAN }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text("PINDAI WALLET INI", color = Black) }
                                     }
+                                    Divider(color = Muted.copy(alpha = 0.3f))
+                                    Text("IMPORT / RESTORE WALLET", color = White, fontWeight = FontWeight.Bold)
+                                    Text("Seed phrase diproses lokal dan tidak dikirim ke RPC. Import mengganti alamat wallet aktif pada aplikasi ini.", color = Muted, fontSize = 11.sp)
+                                    OutlinedTextField(value = seedPhrase, onValueChange = { seedPhrase = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Recovery phrase BIP-39 (12/15/18/21/24 kata)") })
+                                    OutlinedTextField(value = importPassword, onValueChange = { importPassword = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Kata sandi baru / kata sandi keystore") }, singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                                    Button(enabled = !importBusy && seedPhrase.isNotBlank() && importPassword.length >= 10, onClick = {
+                                        importMode = "seed"
+                                        confirmImport = true
+                                    }, modifier = Modifier.fillMaxWidth()) { Text("VALIDASI & IMPORT SEED PHRASE") }
+                                    OutlinedButton(enabled = !importBusy && importPassword.isNotBlank(), onClick = {
+                                        keystoreImportLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
+                                    }, modifier = Modifier.fillMaxWidth()) { Text("IMPORT FILE KEYSTORE JSON") }
+                                    Text("File JSON harus merupakan Web3 keystore terenkripsi. Gunakan kata sandi yang benar. Jangan bagikan seed phrase atau file backup.", color = Color(0xFFFFC857), fontSize = 11.sp)
+                                }
                                 }
                             }
                         }

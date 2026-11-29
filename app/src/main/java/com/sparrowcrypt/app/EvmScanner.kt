@@ -6,6 +6,7 @@ import org.json.JSONObject
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.math.RoundingMode
+import java.util.concurrent.ConcurrentHashMap
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -26,6 +27,8 @@ data class ScanItem(
 )
 
 object EvmScanner {
+    private val validatedChainIds = ConcurrentHashMap<String, Long>()
+
     val chains = listOf(
         ChainConfig("Ethereum", 1, "https://ethereum-rpc.publicnode.com", "ETH",
             listOf("https://cloudflare-eth.com", "https://1rpc.io/eth")),
@@ -126,28 +129,36 @@ object EvmScanner {
     ): List<TokenConfig> = withContext(Dispatchers.IO) {
         val latest = BigInteger(rpc(chain, "eth_blockNumber", org.json.JSONArray()).removePrefix("0x"), 16)
         val from = (latest - BigInteger.valueOf(blockRange)).max(BigInteger.ZERO)
-        val chunk = BigInteger.valueOf(2_000)
+        var chunkSize = 2_000L
         val topicTransfer = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
         val walletTopic = "0x" + wallet.removePrefix("0x").lowercase().padStart(64, '0')
         val contracts = linkedSetOf<String>()
         var cursor = from
         while (cursor <= latest && contracts.size < 300) {
-            val end = (cursor + chunk - BigInteger.ONE).min(latest)
+            val end = (cursor + BigInteger.valueOf(chunkSize) - BigInteger.ONE).min(latest)
             val filters = listOf(
                 org.json.JSONArray().put(topicTransfer).put(JSONObject.NULL).put(walletTopic),
                 org.json.JSONArray().put(topicTransfer).put(walletTopic)
             )
-            for (topics in filters) {
-                val filter = JSONObject().put("fromBlock", "0x" + cursor.toString(16))
-                    .put("toBlock", "0x" + end.toString(16)).put("topics", topics)
-                val logs = org.json.JSONArray(rpc(chain, "eth_getLogs", org.json.JSONArray().put(filter)))
-                for (i in 0 until logs.length()) {
-                    val contract = logs.getJSONObject(i).optString("address")
-                    if (contract.matches(Regex("^0x[a-fA-F0-9]{40}$"))) contracts.add(contract)
-                    if (contracts.size >= 300) break
+            try {
+                for (topics in filters) {
+                    val filter = JSONObject().put("fromBlock", "0x" + cursor.toString(16))
+                        .put("toBlock", "0x" + end.toString(16)).put("topics", topics)
+                    val logs = org.json.JSONArray(rpc(chain, "eth_getLogs", org.json.JSONArray().put(filter)))
+                    for (i in 0 until logs.length()) {
+                        val contract = logs.getJSONObject(i).optString("address")
+                        if (contract.matches(Regex("^0x[a-fA-F0-9]{40}$"))) contracts.add(contract)
+                        if (contracts.size >= 300) break
+                    }
                 }
+            } catch (e: Exception) {
+                if (chunkSize <= 100L) throw e
+                chunkSize = (chunkSize / 2L).coerceAtLeast(100L)
+                onProgress("RPC ${chain.name} membatasi log; rentang otomatis diperkecil menjadi $chunkSize blok.")
+                continue
             }
             cursor = end + BigInteger.ONE
+            if (chunkSize < 2_000L) chunkSize = (chunkSize * 2L).coerceAtMost(2_000L)
             onProgress("Discovery ${chain.name}: blok ${cursor.toString()} / ${latest.toString()}, ${contracts.size} kontrak")
         }
         contracts.mapNotNull { contract -> runCatching { inspectToken(chain, contract) }.getOrNull() }
@@ -180,17 +191,29 @@ object EvmScanner {
     private fun rpc(chain: ChainConfig, method: String, params: org.json.JSONArray): String {
         var last: Exception? = null
         chain.rpcEndpoints.forEach { endpoint ->
-            try { return rpc(endpoint, method, params) }
-            catch (e: Exception) { last = e }
+            try {
+                val knownChain = validatedChainIds[endpoint]
+                if (knownChain != chain.chainId) {
+                    val actualHex = rpc(endpoint, "eth_chainId", org.json.JSONArray())
+                    val actual = BigInteger(actualHex.removePrefix("0x"), 16).longValueExact()
+                    if (actual != chain.chainId) {
+                        throw IllegalStateException("Endpoint $endpoint berada di chain ID $actual, seharusnya ${chain.chainId}.")
+                    }
+                    validatedChainIds[endpoint] = actual
+                }
+                return rpc(endpoint, method, params)
+            } catch (e: Exception) { last = e }
         }
-        throw IllegalStateException("Semua endpoint RPC ${chain.name} gagal: ${last?.message ?: "unknown error"}")
+        throw IllegalStateException("Semua endpoint RPC ${chain.name} gagal atau salah jaringan: ${last?.message ?: "unknown error"}")
     }
 
     suspend fun checkRpc(chain: ChainConfig): List<String> = withContext(Dispatchers.IO) {
         chain.rpcEndpoints.map { endpoint ->
             val started = System.currentTimeMillis()
             try {
-                rpc(endpoint, "eth_chainId", org.json.JSONArray())
+                val actual = BigInteger(rpc(endpoint, "eth_chainId", org.json.JSONArray()).removePrefix("0x"), 16).longValueExact()
+                if (actual != chain.chainId) throw IllegalStateException("Chain ID $actual, seharusnya ${chain.chainId}")
+                validatedChainIds[endpoint] = actual
                 "${endpoint}:OK:${System.currentTimeMillis() - started}ms"
             } catch (e: Exception) {
                 "${endpoint}:ERROR:${e.message ?: "RPC error"}"

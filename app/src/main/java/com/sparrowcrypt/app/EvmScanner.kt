@@ -150,6 +150,14 @@ object EvmScanner {
         contracts.mapNotNull { contract -> runCatching { inspectToken(chain, contract) }.getOrNull() }
     }
 
+    private fun decodeHex(hex: String): ByteArray {
+        val value = hex.removePrefix("0x")
+        require(value.length % 2 == 0 && value.matches(Regex("[0-9a-fA-F]*")))
+        return ByteArray(value.length / 2) { index ->
+            value.substring(index * 2, index * 2 + 2).toInt(16).toByte()
+        }
+    }
+
     private suspend fun readText(chain: ChainConfig, contract: String, data: String): String {
         val raw = rpc(chain, "eth_call", org.json.JSONArray()
             .put(JSONObject().put("to", contract).put("data", data)).put("latest")).removePrefix("0x")
@@ -158,12 +166,11 @@ object EvmScanner {
         if (offset >= 0 && offset + 64 <= raw.length) {
             val length = runCatching { BigInteger(raw.substring(offset, offset + 64), 16).toInt() }.getOrDefault(0)
             if (length in 1..128 && offset + 64 + length * 2 <= raw.length) {
-                return String(org.web3j.utils.Numeric.hexStringToByteArray("0x" +
-                    raw.substring(offset + 64, offset + 64 + length * 2)), Charsets.UTF_8).trim(0.toChar())
+                return String(decodeHex(raw.substring(offset + 64, offset + 64 + length * 2)), Charsets.UTF_8).trim(0.toChar())
             }
         }
         return runCatching {
-            String(org.web3j.utils.Numeric.hexStringToByteArray("0x" + raw.take(64)), Charsets.UTF_8).trim(0.toChar())
+            String(decodeHex(raw.take(64)), Charsets.UTF_8).trim(0.toChar())
         }.getOrDefault("")
     }
 

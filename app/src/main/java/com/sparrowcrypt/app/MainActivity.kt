@@ -95,7 +95,7 @@ private object CrashReporter {
     }
 }
 
-private enum class Page { SCAN, RESULTS, WALLET, SETTINGS }
+private enum class Page { SCAN, RESULTS, WALLET, APPROVALS, SETTINGS }
 
 @Composable
 private fun SparrowcryptApp(previousCrash: String? = null) {
@@ -159,6 +159,11 @@ private fun SparrowcryptApp(previousCrash: String? = null) {
     var inspectContract by remember { mutableStateOf("") }
     var inspectCalldata by remember { mutableStateOf("0x") }
     var inspectStatus by remember { mutableStateOf("Masukkan kontrak dan calldata.") }
+    var allowanceToken by remember { mutableStateOf("") }
+    var allowanceSpender by remember { mutableStateOf("") }
+    var allowanceStatus by remember { mutableStateOf("Masukkan alamat token dan spender untuk membaca allowance.") }
+    var allowanceRaw by remember { mutableStateOf<String?>(null) }
+    var allowanceBusy by remember { mutableStateOf(false) }
     var txTo by remember { mutableStateOf("") }
     var txValue by remember { mutableStateOf("0") }
     var txData by remember { mutableStateOf("0x") }
@@ -205,6 +210,7 @@ private fun SparrowcryptApp(previousCrash: String? = null) {
                     NavigationBarItem(page == Page.SCAN, { page = Page.SCAN }, icon = { Icon(Icons.Default.Radar, null) }, label = { Text("Scan") })
                     NavigationBarItem(page == Page.RESULTS, { page = Page.RESULTS }, icon = { Icon(Icons.Default.FactCheck, null) }, label = { Text("Results") })
                     NavigationBarItem(page == Page.WALLET, { page = Page.WALLET }, icon = { Icon(Icons.Default.AccountBalanceWallet, null) }, label = { Text("Wallet") })
+                    NavigationBarItem(page == Page.APPROVALS, { page = Page.APPROVALS }, icon = { Icon(Icons.Default.Security, null) }, label = { Text("Allowance") })
                     NavigationBarItem(page == Page.SETTINGS, { page = Page.SETTINGS }, icon = { Icon(Icons.Default.Settings, null) }, label = { Text("Settings") })
                 }
             }
@@ -536,6 +542,53 @@ private fun SparrowcryptApp(previousCrash: String? = null) {
                             }
                         }
                         item { Text("Transaksi hanya dikirim setelah simulasi dan persetujuan eksplisit. Periksa hash dan receipt untuk status akhir.", color = Muted, fontSize = 13.sp) }
+                    }
+                    Page.APPROVALS -> {
+                        item { Text("ALLOWANCE & APPROVAL CHECKER", color = White, fontSize = 22.sp, fontWeight = FontWeight.Bold) }
+                        item {
+                            FlowCard("Periksa izin ERC-20", "Baca allowance yang diberikan wallet aktif kepada spender tertentu", panel) {
+                                Text("Allowance adalah batas token yang boleh dipindahkan oleh kontrak spender atas izin wallet. Nilai besar atau unlimited dapat meningkatkan risiko jika spender berbahaya atau diretas.", color = Muted, fontSize = 12.sp)
+                                OutlinedTextField(value = allowanceToken, onValueChange = { allowanceToken = it.trim() }, modifier = Modifier.fillMaxWidth(), label = { Text("Alamat kontrak token ERC-20") }, singleLine = true)
+                                OutlinedTextField(value = allowanceSpender, onValueChange = { allowanceSpender = it.trim() }, modifier = Modifier.fillMaxWidth(), label = { Text("Alamat spender / dApp") }, singleLine = true)
+                                Button(enabled = !allowanceBusy && walletAddress != null && allowanceToken.matches(Regex("^0x[a-fA-F0-9]{40}$")) && allowanceSpender.matches(Regex("^0x[a-fA-F0-9]{40}$")), onClick = {
+                                    allowanceBusy = true
+                                    allowanceRaw = null
+                                    scope.launch {
+                                        try {
+                                            val owner = walletAddress ?: throw IllegalStateException("Wallet belum tersedia.")
+                                            val data = "0xdd62ed3e" + owner.removePrefix("0x").lowercase().padStart(64, '0') + allowanceSpender.removePrefix("0x").lowercase().padStart(64, '0')
+                                            val result = EvmScanner.rpcCall(selectedChain, "eth_call", org.json.JSONArray().put(org.json.JSONObject().put("to", allowanceToken).put("data", data)).put("latest"))
+                                            val raw = java.math.BigInteger(result.removePrefix("0x").ifBlank { "0" }, 16)
+                                            allowanceRaw = raw.toString()
+                                            allowanceStatus = if (raw.signum() == 0) "Allowance = 0. Tidak ada izin token aktif untuk pasangan alamat ini." else "Allowance aktif terdeteksi: $raw unit terkecil token. Periksa decimals token untuk konversi ke jumlah token."
+                                        } catch (e: Exception) { allowanceStatus = "Gagal membaca allowance: " + (e.message ?: "RPC error") }
+                                        finally { allowanceBusy = false }
+                                    }
+                                }, modifier = Modifier.fillMaxWidth()) {
+                                    if (allowanceBusy) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                    else Text("BACA ALLOWANCE")
+                                }
+                                Text(allowanceStatus, color = if (allowanceRaw != null && allowanceRaw != "0") Color(0xFFFFC857) else Muted, fontSize = 12.sp)
+                                if (allowanceRaw != null && allowanceRaw != "0") {
+                                    Text("Wallet: " + (walletAddress ?: "-"), color = Muted, fontSize = 10.sp)
+                                    Text("Chain: " + selectedChain.name, color = Muted, fontSize = 10.sp)
+                                    Button(onClick = {
+                                        txTo = allowanceToken
+                                        txValue = "0"
+                                        txData = "0x095ea7b3" + allowanceSpender.removePrefix("0x").lowercase().padStart(64, '0') + "0".repeat(64)
+                                        txSimulation = null
+                                        txStatus = "Data revoke disiapkan. Simulasikan dan periksa detail transaksi sebelum mengirim."
+                                        page = Page.SCAN
+                                    }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFC857))) {
+                                        Text("SIAPKAN REVOKE (SET ALLOWANCE = 0)", color = Black, fontWeight = FontWeight.Bold)
+                                    }
+                                    Text("Tombol hanya menyiapkan calldata approve(spender, 0). Transaksi tidak dikirim otomatis. Lanjutkan ke simulasi, masukkan kata sandi, dan setujui sendiri.", color = Color(0xFFFFC857), fontSize = 11.sp)
+                                }
+                            }
+                        }
+                        item {
+                            Text("Batasan penting: blockchain tidak menyediakan daftar universal untuk menemukan semua spender yang pernah diberi izin. Masukkan alamat token dan spender dari riwayat dApp / halaman approvals explorer. Pemeriksaan dilakukan pada jaringan yang sedang dipilih. Nilai allowance dibaca dalam unit terkecil token karena decimals berbeda-beda.", color = Muted, fontSize = 11.sp)
+                        }
                     }
                     Page.SETTINGS -> {
                         item { Text("PENGATURAN", color = White, fontSize = 23.sp, fontWeight = FontWeight.Bold) }

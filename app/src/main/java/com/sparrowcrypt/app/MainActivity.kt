@@ -151,6 +151,7 @@ private fun SparrowcryptApp(previousCrash: String? = null) {
         startupErrorDialog = CrashReporter.describe(error, "startup")
         null
     }) }
+    var scanAddress by remember(walletAddress) { mutableStateOf(walletAddress.orEmpty()) }
     var password by remember { mutableStateOf("") }
     var creatingWallet by remember { mutableStateOf(false) }
     var mnemonicToShow by remember { mutableStateOf<String?>(null) }
@@ -230,7 +231,16 @@ private fun SparrowcryptApp(previousCrash: String? = null) {
                     Page.SCAN -> {
                         item {
                             FlowCard("Global Blockchain Scanner", "RPC langsung ke jaringan EVM yang didukung", panel) {
-                                Text(if (walletAddress == null) "Buat wallet atau gunakan wallet address untuk memulai." else "Wallet: ${walletAddress!!.take(8)}…${walletAddress!!.takeLast(6)}", color = Muted, fontSize = 12.sp)
+                                Text(if (walletAddress == null) "Mode publik: masukkan alamat wallet untuk memindai tanpa membuat wallet." else "Wallet aktif tersedia; Anda juga dapat memindai alamat publik lain.", color = Muted, fontSize = 12.sp)
+                                OutlinedTextField(
+                                    value = scanAddress,
+                                    onValueChange = { scanAddress = it.trim() },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    label = { Text("Alamat wallet publik (0x...)") },
+                                    placeholder = { Text("Tempel alamat EVM yang ingin dipindai") },
+                                    singleLine = true,
+                                    supportingText = { Text("Hanya membaca blockchain. Tidak memerlukan seed phrase atau private key.") }
+                                )
                                 Text(scanStatus, color = if (scanError == null) accent else Color(0xFFFF7777), fontSize = 12.sp)
                                 OutlinedTextField(
                                     value = blockRangeText,
@@ -244,9 +254,9 @@ private fun SparrowcryptApp(previousCrash: String? = null) {
                                     Switch(checked = showZeroBalances, onCheckedChange = { showZeroBalances = it })
                                 }
                                 Button(
-                                    enabled = !scanning && walletAddress != null,
+                                    enabled = !scanning && scanAddress.matches(Regex("^0x[a-fA-F0-9]{40}$")),
                                     onClick = {
-                                        val address = walletAddress ?: return@Button
+                                        val address = scanAddress.trim()
                                         scanning = true
                                         scanError = null
                                         scanWarnings.clear()
@@ -279,7 +289,7 @@ private fun SparrowcryptApp(previousCrash: String? = null) {
                                     else Text("MULAI PEMINDAIAN", color = Black, fontWeight = FontWeight.Bold)
                                 }
                                 if (walletAddress == null) {
-                                    OutlinedButton(onClick = { page = Page.WALLET }, modifier = Modifier.fillMaxWidth()) { Text("BUAT RECOVERY WALLET") }
+                                    OutlinedButton(onClick = { page = Page.WALLET }, modifier = Modifier.fillMaxWidth()) { Text("BUAT / IMPORT WALLET (OPSIONAL)") }
                                 }
                                 scanError?.let { Text(it, color = Color(0xFFFF7777), fontSize = 12.sp) }
                             }
@@ -296,8 +306,8 @@ private fun SparrowcryptApp(previousCrash: String? = null) {
                                 }
                                 OutlinedTextField(value = inspectContract, onValueChange = { inspectContract = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Alamat kontrak") }, singleLine = true)
                                 OutlinedTextField(value = inspectCalldata, onValueChange = { inspectCalldata = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Calldata hex") })
-                                Button(enabled = !txBusy && walletAddress != null, onClick = {
-                                    val owner = walletAddress ?: return@Button
+                                Button(enabled = !txBusy && scanAddress.matches(Regex("^0x[a-fA-F0-9]{40}$")), onClick = {
+                                    val owner = scanAddress.trim()
                                     txBusy = true
                                     scope.launch {
                                         try {

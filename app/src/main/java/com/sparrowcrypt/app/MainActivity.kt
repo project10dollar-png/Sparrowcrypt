@@ -55,7 +55,7 @@ private fun SparrowcryptApp() {
             bottomBar = {
                 NavigationBar(containerColor = panel, contentColor = Color.White) {
                     NavigationBarItem(selected = page == Page.SCAN, onClick = { page = Page.SCAN },
-                        icon = { Icon(Icons.Default.Radar, null) }, label = { Text("Scan") })
+                        icon = { Icon(Icons.Default.Search, null) }, label = { Text("Scan") })
                     NavigationBarItem(selected = page == Page.RESULTS, onClick = { page = Page.RESULTS },
                         icon = { Icon(Icons.Default.Search, null) }, label = { Text("Results") })
                     NavigationBarItem(selected = page == Page.WALLET, onClick = { page = Page.WALLET },

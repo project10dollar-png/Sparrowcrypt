@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -16,8 +17,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.math.BigDecimal
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private val Black = Color(0xFF08080A)
 private val PurpleBg = Color(0xFF10091C)
@@ -39,32 +48,43 @@ private enum class Page { SCAN, RESULTS, WALLET, SETTINGS }
 
 @Composable
 private fun SparrowcryptApp() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
     var page by remember { mutableStateOf(Page.SCAN) }
     var purpleTheme by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
-    var resultSort by remember { mutableStateOf("Terbaru") }
-    var sortMenuExpanded by remember { mutableStateOf(false) }
+    var sort by remember { mutableStateOf("Terbaru") }
+    var sortMenu by remember { mutableStateOf(false) }
+    var scanning by remember { mutableStateOf(false) }
+    var scanStatus by remember { mutableStateOf("Belum ada pemindaian") }
+    var scanError by remember { mutableStateOf<String?>(null) }
+    val results = remember { mutableStateListOf<ScanItem>() }
+    var walletAddress by remember { mutableStateOf(LocalWallet.address(context)) }
+    var password by remember { mutableStateOf("") }
+    var creatingWallet by remember { mutableStateOf(false) }
+    var mnemonicToShow by remember { mutableStateOf<String?>(null) }
+    var walletAddressToShow by remember { mutableStateOf<String?>(null) }
 
     val bg = if (purpleTheme) PurpleBg else Black
     val panel = if (purpleTheme) PanelPurple else PanelBlack
     val accent = if (purpleTheme) Lavender else Green
+    val nonZero = results.filter { runCatching { BigDecimal(it.rawBalance).signum() > 0 }.getOrDefault(false) }
+    val sorted = when (sort) {
+        "Saldo terbesar" -> nonZero.sortedByDescending { BigDecimal(it.balance) }
+        "Saldo terkecil" -> nonZero.sortedBy { BigDecimal(it.balance) }
+        "Terlama" -> nonZero.sortedBy { it.scannedAt }
+        else -> nonZero.sortedByDescending { it.scannedAt }
+    }
 
-    MaterialTheme(colorScheme = darkColorScheme(
-        background = bg, surface = panel, primary = accent,
-        onBackground = White, onSurface = White, secondary = Lavender
-    )) {
+    MaterialTheme(colorScheme = darkColorScheme(background = bg, surface = panel, primary = accent, onBackground = White, onSurface = White, secondary = Lavender)) {
         Scaffold(
             containerColor = bg,
             bottomBar = {
                 NavigationBar(containerColor = panel, contentColor = White) {
-                    NavigationBarItem(page == Page.SCAN, { page = Page.SCAN },
-                        icon = { Icon(Icons.Default.Radar, null) }, label = { Text("Scan") })
-                    NavigationBarItem(page == Page.RESULTS, { page = Page.RESULTS },
-                        icon = { Icon(Icons.Default.FactCheck, null) }, label = { Text("Results") })
-                    NavigationBarItem(page == Page.WALLET, { page = Page.WALLET },
-                        icon = { Icon(Icons.Default.AccountBalanceWallet, null) }, label = { Text("Wallet") })
-                    NavigationBarItem(page == Page.SETTINGS, { page = Page.SETTINGS },
-                        icon = { Icon(Icons.Default.Settings, null) }, label = { Text("Settings") })
+                    NavigationBarItem(page == Page.SCAN, { page = Page.SCAN }, icon = { Icon(Icons.Default.Radar, null) }, label = { Text("Scan") })
+                    NavigationBarItem(page == Page.RESULTS, { page = Page.RESULTS }, icon = { Icon(Icons.Default.FactCheck, null) }, label = { Text("Results") })
+                    NavigationBarItem(page == Page.WALLET, { page = Page.WALLET }, icon = { Icon(Icons.Default.AccountBalanceWallet, null) }, label = { Text("Wallet") })
+                    NavigationBarItem(page == Page.SETTINGS, { page = Page.SETTINGS }, icon = { Icon(Icons.Default.Settings, null) }, label = { Text("Settings") })
                 }
             }
         ) { padding ->
@@ -76,153 +96,143 @@ private fun SparrowcryptApp() {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text("SPARROWCRYPT", color = White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-                        Text("TOKEN RECOVERY SCANNER", color = Muted, fontSize = 11.sp, letterSpacing = 2.sp)
+                        Text("TOKEN RECOVERY & BALANCE SCANNER", color = Muted, fontSize = 11.sp, letterSpacing = 1.5.sp)
                     }
                 }
                 when (page) {
                     Page.SCAN -> {
                         item {
-                            FlowCard("Global Blockchain Scanner", "Memindai jaringan dan smart contract", panel) {
-                                Text("Status: siap dipindai", color = Muted, fontSize = 13.sp)
+                            FlowCard("Global Blockchain Scanner", "RPC langsung ke jaringan EVM yang didukung", panel) {
+                                Text(if (walletAddress == null) "Buat wallet atau gunakan wallet address untuk memulai." else "Wallet: ${walletAddress!!.take(8)}…${walletAddress!!.takeLast(6)}", color = Muted, fontSize = 12.sp)
+                                Text(scanStatus, color = if (scanError == null) accent else Color(0xFFFF7777), fontSize = 12.sp)
                                 Button(
-                                    onClick = { notice = "Pemindai blockchain belum terhubung. Belum ada hasil jaringan nyata yang dapat ditampilkan." },
+                                    enabled = !scanning && walletAddress != null,
+                                    onClick = {
+                                        val address = walletAddress ?: return@Button
+                                        scanning = true
+                                        scanError = null
+                                        scanStatus = "Memulai koneksi RPC…"
+                                        scope.launch {
+                                            try {
+                                                val found = EvmScanner.scan(address) { status -> scanStatus = status }
+                                                results.clear()
+                                                results.addAll(found)
+                                                scanStatus = "Selesai: ${found.size} aset diperiksa pada ${EvmScanner.chains.size} jaringan."
+                                                page = Page.RESULTS
+                                            } catch (e: Exception) {
+                                                scanError = e.message ?: "Pemindaian gagal."
+                                                scanStatus = "Pemindaian gagal"
+                                            } finally { scanning = false }
+                                        }
+                                    },
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = ButtonDefaults.buttonColors(containerColor = accent),
                                     shape = RoundedCornerShape(10.dp)
-                                ) { Text("MULAI PEMINDAIAN", color = Black, fontWeight = FontWeight.Bold) }
-                            }
-                        }
-                        item { FlowArrow() }
-                        item {
-                            FlowCard("Eligibility & Recovery Checker", "Memeriksa hak klaim dan kelayakan", panel) {
-                                Text("Memilah klaim publik yang sah, hak recovery terverifikasi, dan aset yang tidak dapat dipulihkan.", color = Muted, fontSize = 13.sp)
-                            }
-                        }
-                        item { FlowArrow() }
-                        item {
-                            FlowCard("Claim / Recovery Engine", "Simulasi, estimasi gas, dan persetujuan transaksi", panel) {
-                                Text("Transaksi diperiksa terlebih dahulu. Tidak ada klaim atau transfer tanpa persetujuan pengguna.", color = Muted, fontSize = 13.sp)
-                            }
-                        }
-                        item { FlowArrow() }
-                        item {
-                            Card(
-                                modifier = Modifier.fillMaxWidth().clickable { page = Page.WALLET },
-                                colors = CardDefaults.cardColors(containerColor = bg),
-                                shape = RoundedCornerShape(18.dp),
-                                border = androidx.compose.foundation.BorderStroke(1.5.dp, accent)
-                            ) {
-                                Column(
-                                    Modifier.fillMaxWidth().padding(20.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(9.dp)
                                 ) {
+                                    if (scanning) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Black)
+                                    else Text("MULAI PEMINDAIAN", color = Black, fontWeight = FontWeight.Bold)
+                                }
+                                if (walletAddress == null) {
+                                    OutlinedButton(onClick = { page = Page.WALLET }, modifier = Modifier.fillMaxWidth()) { Text("BUAT RECOVERY WALLET") }
+                                }
+                                scanError?.let { Text(it, color = Color(0xFFFF7777), fontSize = 12.sp) }
+                            }
+                        }
+                        item { FlowArrow() }
+                        item {
+                            FlowCard("Eligibility & Recovery Checker", "Pemeriksaan saldo dan kandidat token", panel) {
+                                Text("Pemindaian saat ini membaca saldo native dan token ERC-20 yang tercantum dalam registry aplikasi. Saldo bukan bukti hak klaim.", color = Muted, fontSize = 13.sp)
+                            }
+                        }
+                        item { FlowArrow() }
+                        item {
+                            FlowCard("Claim / Recovery Engine", "Pemeriksaan sebelum transaksi", panel) {
+                                Text("Modul transaksi claim belum tersedia. Aplikasi tidak akan mengirim transaksi otomatis atau menyebut saldo biasa sebagai token yang dapat diklaim.", color = Muted, fontSize = 13.sp)
+                            }
+                        }
+                        item { FlowArrow() }
+                        item {
+                            Card(modifier = Modifier.fillMaxWidth().clickable { page = Page.WALLET }, colors = CardDefaults.cardColors(containerColor = bg), shape = RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.5.dp, accent)) {
+                                Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(9.dp)) {
                                     Icon(Icons.Default.AccountBalanceWallet, null, tint = accent, modifier = Modifier.size(36.dp))
                                     Text("Recovery Wallet", color = White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
-                                    Text("Menampung token yang berhasil dipulihkan", color = Muted, fontSize = 14.sp)
+                                    Text(walletAddress?.let { it.take(10) + "…" + it.takeLast(8) } ?: "Wallet belum dibuat", color = Muted, fontSize = 13.sp)
                                     Text("BUKA WALLET", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
-                        item {
-                            OutlinedButton(onClick = { page = Page.RESULTS }, modifier = Modifier.fillMaxWidth()) {
-                                Text("LIHAT HASIL PEMINDAIAN")
-                            }
-                        }
+                        item { OutlinedButton(onClick = { page = Page.RESULTS }, modifier = Modifier.fillMaxWidth()) { Text("LIHAT HASIL PEMINDAIAN") } }
                     }
                     Page.RESULTS -> {
                         item {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("HASIL PEMINDAIAN", color = White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
-                                Text("Token yang ditemukan akan dikelompokkan berdasarkan status recovery.", color = Muted, fontSize = 13.sp)
+                            Text("HASIL PEMINDAIAN", color = White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                            Text(scanStatus, color = Muted, fontSize = 12.sp)
+                        }
+                        item {
+                            Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                                StatusTile("Aset dengan saldo", nonZero.size.toString(), Green, panel, Modifier.weight(1f))
+                                StatusTile("Jaringan diperiksa", EvmScanner.chains.size.toString(), Lavender, panel, Modifier.weight(1f))
                             }
                         }
                         item {
-                            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                                    StatusTile("Recoverable", "0", Green, panel, Modifier.weight(1f))
-                                    StatusTile("Needs authorization", "0", Color(0xFFFFC857), panel, Modifier.weight(1f))
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                                    StatusTile("Pending", "0", Color(0xFF70B7FF), panel, Modifier.weight(1f))
-                                    StatusTile("Not recoverable", "0", Color(0xFFFF7777), panel, Modifier.weight(1f))
-                                }
-                            }
-                        }
-                        item {
-                            Text("URUTKAN HASIL", color = White, fontSize = 14.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                             Box {
-                                OutlinedButton(
-                                    onClick = { sortMenuExpanded = true },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Icon(Icons.Default.Sort, null)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Urutan: $resultSort")
-                                    Spacer(Modifier.weight(1f))
-                                    Icon(Icons.Default.ArrowDropDown, null)
+                                OutlinedButton(onClick = { sortMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                                    Icon(Icons.Default.Sort, null); Spacer(Modifier.width(8.dp)); Text("Urutan: $sort"); Spacer(Modifier.weight(1f)); Icon(Icons.Default.ArrowDropDown, null)
                                 }
-                                DropdownMenu(
-                                    expanded = sortMenuExpanded,
-                                    onDismissRequest = { sortMenuExpanded = false }
-                                ) {
-                                    listOf(
-                                        "Saldo terbesar",
-                                        "Saldo terkecil",
-                                        "Terbaru",
-                                        "Terlama"
-                                    ).forEach { option ->
-                                        DropdownMenuItem(
-                                            text = { Text(option) },
-                                            onClick = {
-                                                resultSort = option
-                                                sortMenuExpanded = false
-                                            },
-                                            leadingIcon = {
-                                                if (resultSort == option) Icon(Icons.Default.Check, null)
-                                            }
-                                        )
+                                DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                                    listOf("Saldo terbesar", "Saldo terkecil", "Terbaru", "Terlama").forEach { option ->
+                                        DropdownMenuItem(text = { Text(option) }, onClick = { sort = option; sortMenu = false })
                                     }
                                 }
                             }
-                            Text(
-                                when (resultSort) {
-                                    "Saldo terbesar" -> "Token dengan jumlah saldo/estimasi nilai tertinggi ditampilkan lebih dahulu."
-                                    "Saldo terkecil" -> "Token dengan jumlah saldo/estimasi nilai terendah ditampilkan lebih dahulu."
-                                    "Terlama" -> "Hasil pemindaian paling lama ditampilkan lebih dahulu."
-                                    else -> "Hasil pemindaian paling baru ditampilkan lebih dahulu."
-                                },
-                                color = Muted, fontSize = 12.sp
-                            )
+                        }
+                        if (sorted.isEmpty()) {
+                            item { EmptyResultsCard(panel, accent, "Belum ditemukan saldo positif pada token yang diperiksa.") }
+                        } else {
+                            items(sorted) { item -> ScanResultCard(item, panel, accent) }
                         }
                         item {
-                            Text("DAPAT DIPULIHKAN", color = Green, fontSize = 14.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                            Text("Daftar token terbatas pada registry lokal aplikasi. Token lain dapat ditambahkan kemudian; hasil ini bukan pemindaian menyeluruh semua kontrak blockchain.", color = Muted, fontSize = 11.sp)
                         }
-                        item { EmptyResultsCard(panel, accent) }
-                        item {
-                            Text("Setiap hasil nyata nantinya menampilkan nama token, jaringan, alamat kontrak, jumlah yang dapat diklaim, estimasi gas, bukti kelayakan, dan tombol Detail / Claim.", color = Muted, fontSize = 12.sp)
-                        }
+                        item { OutlinedButton(enabled = !scanning && walletAddress != null, onClick = { page = Page.SCAN }, modifier = Modifier.fillMaxWidth()) { Text("KEMBALI KE PEMINDAIAN") } }
                     }
                     Page.WALLET -> {
                         item { Text("RECOVERY WALLET", color = White, fontSize = 23.sp, fontWeight = FontWeight.Bold) }
                         item {
                             Card(colors = CardDefaults.cardColors(containerColor = panel), shape = RoundedCornerShape(18.dp)) {
-                                Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Icon(Icons.Default.AccountBalanceWallet, null, tint = accent, modifier = Modifier.size(40.dp))
-                                    Text("Wallet belum dibuat", color = White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                                    Text("Wallet akan dibuat di perangkat. Private key dan recovery phrase tetap lokal serta terenkripsi.", color = Muted)
-                                    Text("Alamat wallet akan tampil di sini setelah pembuatan wallet aman tersedia.", color = Muted, fontSize = 12.sp)
-                                    Button(onClick = {
-                                        notice = "Pembuatan wallet belum diaktifkan. Modul seed phrase, enkripsi Android Keystore, dan pemulihan wallet harus diselesaikan lebih dahulu."
-                                    }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = accent)) {
-                                        Text("BUAT WALLET", color = Black, fontWeight = FontWeight.Bold)
+                                    if (walletAddress == null) {
+                                        Text("Buat wallet baru", color = White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                        Text("Wallet dibuat di penyimpanan privat aplikasi sebagai Web3 keystore terenkripsi. Kata sandi tidak dikirim ke jaringan.", color = Muted, fontSize = 13.sp)
+                                        OutlinedTextField(value = password, onValueChange = { password = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Kata sandi wallet") }, singleLine = true)
+                                        Button(enabled = !creatingWallet && password.length >= 10, onClick = {
+                                            creatingWallet = true
+                                            scope.launch {
+                                                try {
+                                                    val created = withContext(Dispatchers.IO) { LocalWallet.create(context, password) }
+                                                    walletAddress = created.address
+                                                    walletAddressToShow = created.address
+                                                    mnemonicToShow = created.mnemonic
+                                                    password = ""
+                                                } catch (e: Exception) { notice = e.message ?: "Wallet gagal dibuat." }
+                                                finally { creatingWallet = false }
+                                            }
+                                        }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = accent)) {
+                                            if (creatingWallet) CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Black) else Text("BUAT WALLET", color = Black, fontWeight = FontWeight.Bold)
+                                        }
+                                        Text("Simpan recovery phrase secara offline. Siapa pun yang memilikinya dapat menguasai wallet.", color = Color(0xFFFFC857), fontSize = 12.sp)
+                                    } else {
+                                        Text("Wallet aktif", color = White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                        Text(walletAddress!!, color = accent, fontSize = 12.sp)
+                                        Text("Keystore terenkripsi disimpan di direktori privat aplikasi. Jangan hapus data aplikasi sebelum membuat backup aman.", color = Muted, fontSize = 12.sp)
+                                        OutlinedButton(onClick = { notice = "Jangan bagikan seed phrase atau private key. Fitur ekspor backup terenkripsi belum tersedia." }, modifier = Modifier.fillMaxWidth()) { Text("BACKUP WALLET") }
+                                        Button(onClick = { page = Page.SCAN }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = accent)) { Text("PINDAI WALLET INI", color = Black) }
                                     }
                                 }
                             }
                         }
-                        item {
-                            Text("Token yang berhasil diklaim akan masuk ke wallet ini. Pengiriman ke exchange harus memeriksa jaringan dan alamat deposit yang benar.", color = Muted, fontSize = 13.sp)
-                        }
+                        item { Text("Aset yang terdeteksi akan ditampilkan berdasarkan jaringan. Pengiriman dan claim belum diaktifkan dalam versi ini.", color = Muted, fontSize = 13.sp) }
                     }
                     Page.SETTINGS -> {
                         item { Text("PENGATURAN", color = White, fontSize = 23.sp, fontWeight = FontWeight.Bold) }
@@ -237,14 +247,23 @@ private fun SparrowcryptApp() {
                                 }
                             }
                         }
-                        item { Text("Pengaturan jaringan, batas biaya gas, dan mode persetujuan klaim akan ditambahkan bersama backend scanner.", color = Muted, fontSize = 13.sp) }
+                        item {
+                            Card(colors = CardDefaults.cardColors(containerColor = panel), shape = RoundedCornerShape(16.dp)) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    Text("JARINGAN AKTIF", color = White, fontWeight = FontWeight.Bold)
+                                    EvmScanner.chains.forEach { Text("• ${it.name} — ${it.nativeSymbol} (Chain ID ${it.chainId})", color = Muted, fontSize = 12.sp) }
+                                    Text("RPC publik digunakan untuk pembacaan saldo. Endpoint dapat mengalami rate limit atau gangguan.", color = Muted, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                        item { Text("Versi ini belum memiliki transaksi claim, estimasi gas transaksi, integrasi exchange, atau pemindai kontrak global.", color = Muted, fontSize = 12.sp) }
                     }
                 }
-                if (notice != null) {
+                notice?.let { message ->
                     item {
                         Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF382B18))) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(notice!!, color = White, fontSize = 13.sp)
+                                Text(message, color = White, fontSize = 13.sp)
                                 Text("TUTUP", color = Color(0xFFFFD166), modifier = Modifier.clickable { notice = null }, fontWeight = FontWeight.Bold)
                             }
                         }
@@ -253,33 +272,39 @@ private fun SparrowcryptApp() {
             }
         }
     }
-}
 
-@Composable
-private fun FlowCard(title: String, subtitle: String, panel: Color, content: @Composable ColumnScope.() -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = panel),
-        shape = RoundedCornerShape(18.dp)
-    ) {
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 22.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(9.dp),
-            content = {
-                Text(title, color = White, fontSize = 22.sp, lineHeight = 27.sp, fontWeight = FontWeight.Bold)
-                Text(subtitle, color = Muted, fontSize = 15.sp, lineHeight = 20.sp)
-                content()
+    if (mnemonicToShow != null) {
+        AlertDialog(
+            onDismissRequest = { mnemonicToShow = null; walletAddressToShow = null },
+            title = { Text("Recovery phrase — simpan sekarang") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Alamat: ${walletAddressToShow.orEmpty()}", fontSize = 11.sp)
+                    Text(mnemonicToShow.orEmpty(), fontWeight = FontWeight.Bold)
+                    Text("Phrase ini hanya ditampilkan saat wallet dibuat. Tulis dan simpan secara offline. Jangan kirim kepada siapa pun.", color = Color(0xFFB45309), fontSize = 12.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { mnemonicToShow = null; walletAddressToShow = null }) { Text("SUDAH SAYA SIMPAN") }
             }
         )
     }
 }
 
 @Composable
-private fun FlowArrow() {
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Icon(Icons.Default.KeyboardArrowDown, null, tint = Muted, modifier = Modifier.size(34.dp))
+private fun FlowCard(title: String, subtitle: String, panel: Color, content: @Composable ColumnScope.() -> Unit) {
+    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = panel), shape = RoundedCornerShape(18.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Text(title, color = White, fontSize = 21.sp, lineHeight = 27.sp, fontWeight = FontWeight.Bold)
+            Text(subtitle, color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
+            content()
+        }
     }
+}
+
+@Composable
+private fun FlowArrow() {
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Icon(Icons.Default.KeyboardArrowDown, null, tint = Muted, modifier = Modifier.size(34.dp)) }
 }
 
 @Composable
@@ -293,26 +318,29 @@ private fun StatusTile(label: String, count: String, tint: Color, panel: Color, 
 }
 
 @Composable
-private fun EmptyResultsCard(panel: Color, accent: Color) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = panel),
-        shape = RoundedCornerShape(16.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, accent.copy(alpha = 0.65f))
-    ) {
+private fun ScanResultCard(item: ScanItem, panel: Color, accent: Color) {
+    Card(colors = CardDefaults.cardColors(containerColor = panel), shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(1.dp, accent.copy(alpha = 0.45f))) {
+        Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${item.name} (${item.symbol})", color = White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text(item.chain, color = accent, fontSize = 11.sp)
+            }
+            Text("Saldo: ${item.balance} ${item.symbol}", color = accent, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(if (item.isNative) "Aset native jaringan" else "Kontrak: ${item.contract}", color = Muted, fontSize = 10.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text("Diperiksa: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(item.scannedAt))}", color = Muted, fontSize = 10.sp)
+        }
+    }
+}
+
+@Composable
+private fun EmptyResultsCard(panel: Color, accent: Color, message: String) {
+    Card(colors = CardDefaults.cardColors(containerColor = panel), shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(1.dp, accent.copy(alpha = 0.65f))) {
         Column(Modifier.fillMaxWidth().padding(17.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Default.Verified, null, tint = accent)
-                Text("Belum ada token terverifikasi", color = White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Icon(Icons.Default.Info, null, tint = accent)
+                Text(message, color = White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
             }
-            Text("Nama token: —", color = Muted, fontSize = 13.sp)
-            Text("Jaringan: —     Jumlah klaim: —", color = Muted, fontSize = 13.sp)
-            Text("Alamat kontrak: —", color = Muted, fontSize = 12.sp)
-            Text("Estimasi gas: menunggu simulasi", color = Muted, fontSize = 12.sp)
-            Text("Bukti kelayakan: belum tersedia", color = Muted, fontSize = 12.sp)
-            OutlinedButton(onClick = {}, enabled = false, modifier = Modifier.fillMaxWidth()) {
-                Text("DETAIL / CLAIM")
-            }
-            Text("Kartu ini adalah format hasil, bukan token sungguhan atau hasil scan.", color = Muted, fontSize = 11.sp)
+            Text("Belum ada saldo positif di aset yang diperiksa. Ini tidak membuktikan bahwa wallet tidak memiliki token lain.", color = Muted, fontSize = 12.sp)
         }
     }
 }

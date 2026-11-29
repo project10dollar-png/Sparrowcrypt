@@ -392,10 +392,9 @@ private fun SparrowcryptApp() {
                                     }, modifier = Modifier.fillMaxWidth()) { Text("IMPORT FILE KEYSTORE JSON") }
                                     Text("File JSON harus merupakan Web3 keystore terenkripsi. Gunakan kata sandi yang benar. Jangan bagikan seed phrase atau file backup.", color = Color(0xFFFFC857), fontSize = 11.sp)
                                 }
-                                }
                             }
                         }
-                        item { Text("Aset yang terdeteksi akan ditampilkan berdasarkan jaringan. Pengiriman dan claim belum diaktifkan dalam versi ini.", color = Muted, fontSize = 13.sp) }
+                        item { Text("Transaksi hanya dikirim setelah simulasi dan persetujuan eksplisit. Periksa hash dan receipt untuk status akhir.", color = Muted, fontSize = 13.sp) }
                     }
                     Page.SETTINGS -> {
                         item { Text("PENGATURAN", color = White, fontSize = 23.sp, fontWeight = FontWeight.Bold) }

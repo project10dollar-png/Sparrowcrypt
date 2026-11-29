@@ -332,7 +332,8 @@ private fun SparrowcryptApp() {
                             items(sorted) { item -> ScanResultCard(item, panel, accent) }
                         }
                         item {
-                            Text("Discovery menemukan ERC-20 dari event Transfer wallet dalam 5.000 blok terakhir per jaringan. Token tanpa event pada rentang itu, token non-ERC20, dan jaringan lain tidak terdeteksi.", color = Muted, fontSize = 11.sp)
+                            Text("Discovery mencari event ERC-20 Transfer dalam 50.000 blok terakhir per jaringan, per potongan 2.000 blok. Token manual dapat ditambahkan dari halaman Scan.", color = Muted, fontSize = 11.sp)
+                            scanWarnings.forEach { warning -> Text("• $warning", color = Color(0xFFFFC857), fontSize = 10.sp) }
                         }
                         item { OutlinedButton(enabled = !scanning && walletAddress != null, onClick = { page = Page.SCAN }, modifier = Modifier.fillMaxWidth()) { Text("KEMBALI KE PEMINDAIAN") } }
                     }

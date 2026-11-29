@@ -1,36 +1,41 @@
 # Sparrowcrypt — EVM Wallet Scanner & Recovery Tools
 
-Android application for local wallet custody, EVM balance discovery, read-only contract checks, transaction simulation, and explicit user-approved transaction signing.
+Android EVM wallet scanner with local wallet custody, token discovery, contract call inspection, transaction simulation/signing, and explicit user-approved recovery workflows.
 
 ## Implemented
 
-- Create a BIP-39 wallet with an encrypted Web3 keystore in the app's private files directory.
-- Display the recovery phrase once after wallet creation.
+- Create a BIP-39 wallet with an encrypted Web3 keystore stored in app-private storage.
+- Import a BIP-39 recovery phrase locally. The phrase is validated for word count and checksum; a new password-encrypted keystore is created.
+- Import an encrypted Web3 keystore JSON after validating its password and deriving the wallet address.
+- Export the active password-encrypted keystore using Android's document picker.
 - Read native balances on Ethereum, Base, Polygon, and BNB Chain.
-- Read curated ERC-20 balances and discover additional ERC-20 contracts from wallet Transfer logs.
-- Token discovery scans a rolling 5,000-block range per supported chain and limits metadata inspection to 150 contracts per chain. It is not a complete historical/global indexer.
-- Run read-only `eth_call` against a user-supplied arbitrary contract address and calldata.
-- Simulate a user-prepared transaction with `eth_call` and `eth_estimateGas`, estimate gas cost, locally sign with the Recovery Wallet, and broadcast only after the user presses the explicit approval button.
-- Export the password-encrypted Web3 keystore through Android's document picker.
+- Read curated ERC-20 balances, discover ERC-20 contracts from wallet Transfer events, and manually add a token contract by address.
+- Token discovery scans a rolling 50,000-block range per supported chain in 2,000-block chunks, up to 300 discovered contracts per chain. Provider log limits and RPC availability can reduce coverage.
+- Automatic RPC failover across multiple public endpoints per chain.
+- Read-only `eth_call` against a user-supplied contract and calldata.
+- Transaction preflight with `eth_call`, `eth_estimateGas`, gas-price and native-balance checks.
+- Locally sign and broadcast the user-prepared transaction only after explicit approval; show transaction hash and poll for a receipt status.
+- Calldata templates for common `claim()`, `claim(uint256)`, `claim(address)`, `claim(address,uint256)`, `redeem(uint256)`, and a Uniswap-style Merkle distributor claim tuple.
 - Black/purple theme and Scan/Results/Wallet/Settings navigation.
 
-## Recovery and eligibility limits
+## Important claim / eligibility limits
 
-A successful `eth_call` only shows that the supplied read-only call returned data. It does **not** prove wallet eligibility, ownership, or a right to claim. The user must supply the contract address and ABI-encoded calldata; the app does not yet fetch verified ABIs, decode arbitrary function signatures, discover claim functions automatically, or verify every project's Merkle/allowlist rules. There is no automatic claim execution.
+Templates only encode function calldata. They do not prove that the target contract implements that function, that the connected wallet is eligible, or that a claim is authorized. The user must verify the exact contract ABI and official claim rules. Merkle proofs must come from the project's trusted official source; the app never guesses or fabricates proofs. A successful `eth_call` is not proof of ownership, eligibility, or a right to recover assets.
 
-Transaction simulation is a preflight, not a guarantee of success: state, nonce, gas price, and contract behavior can change before broadcast. Always verify chain, destination, value, calldata, and fee. Signing is local; broadcasting sends the signed transaction to the selected public RPC. The app does not access other people's wallets or exploit token approvals.
+No arbitrary-contract ABI registry, verified-source parser, automated allowlist/Merkle eligibility verifier, or automatic claim discovery is included yet. Claim submission remains a user-prepared transaction with explicit signing consent. The app does not access other people's wallets or exploit token approvals.
 
-## Token discovery limits
+## Token discovery and RPC limits
 
-Discovery uses ERC-20 `Transfer` events involving the wallet in the most recent 5,000 blocks on supported chains. Tokens with no recent transfers, non-standard event behavior, tokens on other networks, and tokens beyond provider log limits can be missed. RPC errors are shown as discovery limitations and must not be interpreted as zero balance.
+Discovery searches ERC-20 `Transfer` events involving the active wallet in the most recent 50,000 blocks on supported chains. It processes 2,000-block chunks and caps metadata inspection at 300 contracts per chain. Tokens with no recent transfers, non-standard event behavior, tokens on unsupported networks, or events outside the scan window may be missed. Manual contract entry is available. RPC errors are surfaced as warnings; they must not be interpreted as zero balances. Public RPCs can rate-limit requests or return incomplete data.
 
 ## Wallet security
 
-- The keystore remains encrypted with the wallet password when exported.
-- The wallet password is not stored by the app.
-- Store the exported JSON keystore and its password separately.
-- The recovery phrase grants full control of the wallet; store it offline and never share it.
-- Android backup is disabled for app data. Keep an independent encrypted keystore export before uninstalling or clearing app data.
+- Seed phrase import and keystore import happen locally on the device.
+- Seed phrases and wallet passwords are not sent to RPC endpoints or stored in app preferences.
+- Exported keystores remain password-encrypted. Store the keystore file and its password separately.
+- A recovery phrase grants full control of the wallet; store it offline and never share it.
+- Android app-data backup is disabled. Export an encrypted keystore before uninstalling or clearing app data.
+- Import replaces the active wallet reference. Keep a backup of the previously active wallet before importing another wallet.
 
 ## Build
 
@@ -42,7 +47,7 @@ gradle assembleDebug
 
 The debug APK is produced at `app/build/outputs/apk/debug/app-debug.apk`.
 
-## Supported RPC networks
+## Supported networks
 
 | Network | Chain ID | Native asset |
 |---|---:|---|
@@ -50,5 +55,3 @@ The debug APK is produced at `app/build/outputs/apk/debug/app-debug.apk`.
 | Base | 8453 | ETH |
 | Polygon | 137 | POL |
 | BNB Chain | 56 | BNB |
-
-Public RPC providers may rate-limit or become unavailable. Do not treat a failed RPC request as a zero balance.

@@ -7,6 +7,8 @@ import org.web3j.crypto.Credentials
 import org.web3j.crypto.WalletUtils
 import org.web3j.crypto.MnemonicUtils
 import java.io.File
+import java.io.IOException
+import java.security.SecureRandom
 import java.util.UUID
 
 data class CreatedWallet(val address: String, val mnemonic: String, val fileName: String)
@@ -16,22 +18,67 @@ object LocalWallet {
     private const val FILE_KEY = "keystore_file"
     private const val ADDRESS_KEY = "address"
 
-    private fun saveReference(context: Context, fileName: String, address: String) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+    private fun saveReference(context: Context, fileName: String, address: String): Boolean {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(FILE_KEY, fileName)
             .putString(ADDRESS_KEY, address)
-            .apply()
+            .commit()
     }
 
-    private fun walletDirectory(context: Context) =
-        File(context.filesDir, "wallet").apply { mkdirs() }
+    private fun walletDirectory(context: Context): File {
+        val directory = File(context.filesDir, "wallet")
+        if (!directory.exists() && !directory.mkdirs()) {
+            throw IOException("Folder wallet tidak dapat dibuat.")
+        }
+        if (!directory.isDirectory || !directory.canWrite()) {
+            throw IOException("Penyimpanan privat wallet tidak dapat ditulis.")
+        }
+        return directory
+    }
 
+    /**
+     * Creates a BIP-39 wallet using 128 bits of SecureRandom entropy and a
+     * light-scrypt Web3 keystore. The light KDF is intentional for Android
+     * devices with limited memory; the keystore remains password-encrypted.
+     */
     fun create(context: Context, password: String): CreatedWallet {
         require(password.length >= 10) { "Gunakan kata sandi minimal 10 karakter." }
-        val wallet: Bip39Wallet = WalletUtils.generateBip39Wallet(password, walletDirectory(context))
-        val credentials = WalletUtils.loadBip39Credentials(password, wallet.mnemonic)
-        saveReference(context, wallet.filename, credentials.address)
-        return CreatedWallet(credentials.address, wallet.mnemonic, wallet.filename)
+
+        val directory = walletDirectory(context)
+        val entropy = ByteArray(16) // BIP-39: 128-bit entropy => 12 words
+        var createdFile: File? = null
+
+        try {
+            SecureRandom().nextBytes(entropy)
+            val mnemonic = MnemonicUtils.generateMnemonic(entropy)
+            val credentials = WalletUtils.loadBip39Credentials(password, mnemonic)
+
+            // false selects Web3j's light-scrypt parameters, avoiding the
+            // very large memory allocation associated with full scrypt.
+            val fileName = WalletUtils.generateWalletFile(
+                password,
+                credentials.ecKeyPair,
+                directory,
+                false
+            )
+            val keystore = File(directory, fileName)
+            createdFile = keystore
+
+            if (!keystore.isFile || keystore.length() <= 0L) {
+                throw IOException("Keystore tidak berhasil ditulis ke penyimpanan privat.")
+            }
+
+            if (!saveReference(context, fileName, credentials.address)) {
+                throw IOException("Wallet dibuat, tetapi referensi lokal gagal disimpan.")
+            }
+
+            return CreatedWallet(credentials.address, mnemonic, fileName)
+        } catch (e: Exception) {
+            createdFile?.delete()
+            throw e
+        } finally {
+            entropy.fill(0)
+        }
     }
 
     fun importMnemonic(context: Context, password: String, phrase: String): CreatedWallet {

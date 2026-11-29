@@ -447,7 +447,7 @@ private fun SparrowcryptApp() {
                     scope.launch {
                         try {
                             val importedAddress = withContext(Dispatchers.IO) {
-                                if (importMode == "seed") LocalWallet.importMnemonic(context, importPassword, seedPhrase)
+                                if (importMode == "seed") LocalWallet.importMnemonic(context, importPassword, seedPhrase).address
                                 else LocalWallet.importEncryptedKeystore(context, importPassword, pendingKeystoreUri
                                     ?: throw IllegalStateException("File keystore tidak dipilih."))
                             }

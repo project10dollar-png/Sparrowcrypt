@@ -1,64 +1,170 @@
 package com.sparrowcrypt.app
 
 import android.content.Context
-import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
-import org.web3j.crypto.Credentials
+import org.web3j.crypto.Hash
 import org.web3j.crypto.RawTransaction
 import org.web3j.crypto.TransactionEncoder
 import org.web3j.utils.Numeric
 import java.math.BigInteger
-import java.io.OutputStream
+import kotlinx.coroutines.delay
 
-data class EligibilityResult(val success:Boolean,val returnData:String,val explanation:String)
-data class TxSimulation(val gasLimit:BigInteger,val gasPrice:BigInteger,val estimatedFeeWei:BigInteger,val callResult:String)
-data class TxReceipt(val transactionHash:String)
+data class EligibilityResult(val success: Boolean, val returnData: String, val explanation: String)
+data class TxSimulation(
+    val gasLimit: BigInteger,
+    val gasPrice: BigInteger,
+    val estimatedFeeWei: BigInteger,
+    val callResult: String,
+    val from: String,
+    val to: String,
+    val valueWei: String,
+    val calldata: String,
+    val chainId: Long
+)
+data class TxReceipt(val transactionHash: String)
+data class TxReceiptStatus(val status: String, val blockNumber: String? = null)
 
 object EvmRecoveryEngine {
-    private fun hex(value:BigInteger)= "0x"+value.toString(16)
-    private fun cleanHex(value:String):String {
-        val v=value.trim().removePrefix("0x")
-        require(v.matches(Regex("([0-9a-fA-F]{2})*")) && v.isNotEmpty()) { "Calldata harus berupa byte hex (0x...)." }
-        return "0x"+v
-    }
-    private fun address(value:String)=value.matches(Regex("^0x[a-fA-F0-9]{40}$"))
+    val claimTemplates = listOf(
+        "claim()",
+        "claim(uint256)",
+        "claim(address)",
+        "claim(address,uint256)",
+        "redeem(uint256)",
+        "Merkle Distributor: claim(uint256,address,uint256,bytes32[])"
+    )
 
-    suspend fun checkEligibility(chain:ChainConfig, contract:String, from:String, calldata:String):EligibilityResult {
+    private fun hex(value: BigInteger) = "0x" + value.toString(16)
+    private fun cleanHex(value: String): String {
+        val v = value.trim().removePrefix("0x")
+        require(v.matches(Regex("([0-9a-fA-F]{2})*"))) { "Calldata harus berupa byte hex (0x...)." }
+        return "0x" + v
+    }
+    private fun address(value: String) = value.matches(Regex("^0x[a-fA-F0-9]{40}$"))
+    private fun word(value: BigInteger): String {
+        require(value.signum() >= 0 && value.bitLength() <= 256) { "Argumen uint256 tidak valid." }
+        return value.toString(16).padStart(64, '0')
+    }
+    private fun selector(signature: String): String =
+        Numeric.toHexStringNoPrefix(Hash.sha3(signature.toByteArray(Charsets.UTF_8)).copyOfRange(0, 4))
+
+    fun buildClaimCalldata(template: String, arguments: String, walletAddress: String): String {
+        val args = arguments.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        val call = when (template) {
+            "claim()" -> selector("claim()")
+            "claim(uint256)" -> selector("claim(uint256)") + word(args.getOrNull(0)?.toBigIntegerOrNull()
+                ?: throw IllegalArgumentException("Masukkan satu argumen angka uint256."))
+            "claim(address)" -> {
+                val account = args.getOrNull(0)?.ifBlank { walletAddress } ?: walletAddress
+                require(address(account)) { "Alamat akun tidak valid." }
+                selector("claim(address)") + account.removePrefix("0x").lowercase().padStart(64, '0')
+            }
+            "claim(address,uint256)" -> {
+                val account = args.getOrNull(0) ?: walletAddress
+                require(address(account)) { "Masukkan alamat akun yang valid." }
+                val amount = args.getOrNull(1)?.toBigIntegerOrNull()
+                    ?: throw IllegalArgumentException("Masukkan amount uint256.")
+                selector("claim(address,uint256)") + account.removePrefix("0x").lowercase().padStart(64, '0') + word(amount)
+            }
+            "redeem(uint256)" -> selector("redeem(uint256)") + word(args.getOrNull(0)?.toBigIntegerOrNull()
+                ?: throw IllegalArgumentException("Masukkan satu argumen angka uint256."))
+            "Merkle Distributor: claim(uint256,address,uint256,bytes32[])" -> {
+                require(args.size == 4) { "Isi index, address, amount, dan daftar proof dipisahkan koma." }
+                val index = args[0].toBigIntegerOrNull() ?: throw IllegalArgumentException("Index tidak valid.")
+                val account = args[1]
+                require(address(account)) { "Alamat akun tidak valid." }
+                val amount = args[2].toBigIntegerOrNull() ?: throw IllegalArgumentException("Amount tidak valid.")
+                val proofs = if (args[3].isBlank() || args[3] == "-") emptyList() else args[3].split(";").map { it.trim() }
+                require(proofs.size <= 64 && proofs.all { it.matches(Regex("^0x?[0-9a-fA-F]{64}$")) }) {
+                    "Setiap proof harus berupa 32-byte hex, dipisahkan titik koma."
+                }
+                val offset = BigInteger.valueOf(128)
+                selector("claim(uint256,address,uint256,bytes32[])") +
+                    word(index) + account.removePrefix("0x").lowercase().padStart(64, '0') +
+                    word(amount) + word(offset) + word(BigInteger.valueOf(proofs.size.toLong())) +
+                    proofs.joinToString("") { it.removePrefix("0x").lowercase() }
+            }
+            else -> throw IllegalArgumentException("Template claim tidak dikenal.")
+        }
+        return "0x" + call
+    }
+
+    suspend fun checkEligibility(chain: ChainConfig, contract: String, from: String, calldata: String): EligibilityResult {
         require(address(contract) && address(from)) { "Alamat kontrak atau wallet tidak valid." }
-        val data=cleanHex(calldata)
+        val data = cleanHex(calldata)
         return try {
-            val result=EvmScanner.rpcCall(chain.rpc,"eth_call",JSONArray().put(JSONObject().put("to",contract).put("from",from).put("data",data)).put("latest"))
-            EligibilityResult(true,result,"eth_call berhasil. Ini hanya membuktikan pemanggilan baca berhasil; bukan bukti hak klaim atau kepemilikan.")
-        } catch(e:Exception) {
-            EligibilityResult(false,"",e.message ?: "Kontrak menolak panggilan.")
+            val result = EvmScanner.rpcCall(chain, "eth_call", JSONArray()
+                .put(JSONObject().put("to", contract).put("from", from).put("data", data)).put("latest"))
+            EligibilityResult(true, result,
+                "eth_call berhasil. Ini hanya hasil eksekusi baca; bukan bukti hak klaim, kepemilikan, atau saldo yang dapat dijual.")
+        } catch (e: Exception) {
+            EligibilityResult(false, "", e.message ?: "Kontrak menolak panggilan.")
         }
     }
 
-    suspend fun simulate(chain:ChainConfig, from:String, to:String, valueWei:String, calldata:String):TxSimulation {
+    suspend fun simulate(chain: ChainConfig, from: String, to: String, valueWei: String, calldata: String): TxSimulation {
         require(address(from) && address(to)) { "Alamat wallet atau tujuan tidak valid." }
-        val value=valueWei.toBigIntegerOrNull() ?: throw IllegalArgumentException("Nilai harus berupa angka wei.")
-        require(value.signum()>=0) { "Nilai transaksi tidak boleh negatif." }
-        val data=cleanHex(calldata)
-        val tx=JSONObject().put("from",from).put("to",to).put("value",hex(value)).put("data",data)
-        val call=EvmScanner.rpcCall(chain.rpc,"eth_call",JSONArray().put(tx).put("latest"))
-        val gas=BigInteger(EvmScanner.rpcCall(chain.rpc,"eth_estimateGas",JSONArray().put(tx)).removePrefix("0x"),16)
-        val price=BigInteger(EvmScanner.rpcCall(chain.rpc,"eth_gasPrice",JSONArray()).removePrefix("0x"),16)
-        val safeGas=gas.multiply(BigInteger.valueOf(120)).divide(BigInteger.valueOf(100))
-        return TxSimulation(safeGas,price,safeGas.multiply(price),call)
+        val value = valueWei.toBigIntegerOrNull() ?: throw IllegalArgumentException("Nilai harus berupa angka wei.")
+        require(value.signum() >= 0) { "Nilai transaksi tidak boleh negatif." }
+        val data = cleanHex(calldata)
+        val tx = JSONObject().put("from", from).put("to", to).put("value", hex(value)).put("data", data)
+        val call = EvmScanner.rpcCall(chain, "eth_call", JSONArray().put(tx).put("latest"))
+        val gas = BigInteger(EvmScanner.rpcCall(chain, "eth_estimateGas", JSONArray().put(tx)).removePrefix("0x"), 16)
+        val price = BigInteger(EvmScanner.rpcCall(chain, "eth_gasPrice", JSONArray()).removePrefix("0x"), 16)
+        val safeGas = gas.multiply(BigInteger.valueOf(120)).divide(BigInteger.valueOf(100))
+        val balance = BigInteger(EvmScanner.rpcCall(chain, "eth_getBalance", JSONArray().put(from).put("latest")).removePrefix("0x"), 16)
+        val fee = safeGas.multiply(price)
+        if (balance < value + fee) throw IllegalStateException("Saldo native tidak cukup. Dibutuhkan setidaknya ${value + fee} wei termasuk estimasi gas.")
+        return TxSimulation(safeGas, price, fee, call, from.lowercase(), to.lowercase(), value.toString(), data, chain.chainId)
     }
 
-    suspend fun signAndBroadcast(chain:ChainConfig, context:Context, password:String, to:String, valueWei:String, calldata:String, simulation:TxSimulation):TxReceipt {
-        require(address(to)) { "Alamat tujuan tidak valid." }
-        val value=valueWei.toBigIntegerOrNull() ?: throw IllegalArgumentException("Nilai wei tidak valid.")
-        require(value.signum()>=0)
-        val credentials=LocalWallet.unlock(context,password)
-        val nonce=BigInteger(EvmScanner.rpcCall(chain.rpc,"eth_getTransactionCount",JSONArray().put(credentials.address).put("pending")).removePrefix("0x"),16)
-        val latestPrice=BigInteger(EvmScanner.rpcCall(chain.rpc,"eth_gasPrice",JSONArray()).removePrefix("0x"),16)
-        val tx=RawTransaction.createTransaction(nonce,latestPrice,simulation.gasLimit,to,value,cleanHex(calldata))
-        val signed=TransactionEncoder.signMessage(tx,chain.chainId,credentials)
-        val raw=Numeric.toHexString(signed)
-        val hash=EvmScanner.rpcCall(chain.rpc,"eth_sendRawTransaction",JSONArray().put(raw))
+    suspend fun signAndBroadcast(
+        chain: ChainConfig,
+        context: Context,
+        password: String,
+        to: String,
+        valueWei: String,
+        calldata: String,
+        simulation: TxSimulation
+    ): TxReceipt {
+        val credentials = LocalWallet.unlock(context, password)
+        require(simulation.chainId == chain.chainId &&
+            simulation.from.equals(credentials.address, true) &&
+            simulation.to.equals(to, true) &&
+            simulation.valueWei == (valueWei.toBigIntegerOrNull()?.toString() ?: "") &&
+            simulation.calldata.equals(cleanHex(calldata), true)) {
+            "Data transaksi berubah setelah simulasi. Simulasikan ulang sebelum signing."
+        }
+        // Re-run preflight immediately before signing; state and gas may have changed.
+        val fresh = simulate(chain, credentials.address, to, valueWei, calldata)
+        val nonce = BigInteger(EvmScanner.rpcCall(chain, "eth_getTransactionCount",
+            JSONArray().put(credentials.address).put("pending")).removePrefix("0x"), 16)
+        val rawTx = RawTransaction.createTransaction(
+            nonce, fresh.gasPrice, fresh.gasLimit, to, valueWei.toBigInteger(), cleanHex(calldata)
+        )
+        val signed = TransactionEncoder.signMessage(rawTx, chain.chainId, credentials)
+        val raw = Numeric.toHexString(signed)
+        val hash = EvmScanner.rpcCall(chain, "eth_sendRawTransaction", JSONArray().put(raw))
         return TxReceipt(hash)
+    }
+
+    suspend fun receiptStatus(chain: ChainConfig, hash: String): TxReceiptStatus? {
+        val result = EvmScanner.rpcCall(chain, "eth_getTransactionReceipt", JSONArray().put(hash))
+        if (result == "null") return null
+        val json = JSONObject(result)
+        val status = json.optString("status", "unknown")
+        return TxReceiptStatus(if (status == "0x1") "SUCCESS" else if (status == "0x0") "REVERTED" else "UNKNOWN",
+            json.optString("blockNumber").takeIf { it.isNotBlank() })
+    }
+
+    suspend fun waitForReceipt(chain: ChainConfig, hash: String, attempts: Int = 30, onStatus: (String) -> Unit): TxReceiptStatus? {
+        repeat(attempts) {
+            val receipt = runCatching { receiptStatus(chain, hash) }.getOrNull()
+            if (receipt != null) return receipt
+            onStatus("Menunggu konfirmasi jaringan… (${it + 1}/$attempts)")
+            delay(2_000)
+        }
+        return null
     }
 }

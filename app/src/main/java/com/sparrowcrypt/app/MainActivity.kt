@@ -244,7 +244,7 @@ private fun SparrowcryptApp() {
                                     }
                                 }, modifier = Modifier.fillMaxWidth()) { Text("SIMULASIKAN TRANSAKSI") }
                                 Text(txStatus, color = Muted, fontSize = 11.sp)
-                                OutlinedTextField(value = txPassword, onValueChange = { txPassword = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Kata sandi wallet") }, singleLine = true)
+                                OutlinedTextField(value = txPassword, onValueChange = { txPassword = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Kata sandi wallet") }, singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
                                 Button(enabled = !txBusy && txSimulation != null && txPassword.isNotBlank(), onClick = {
                                     val sim = txSimulation ?: return@Button
                                     txBusy = true
@@ -353,7 +353,7 @@ private fun SparrowcryptApp() {
                                     if (walletAddress == null) {
                                         Text("Buat wallet baru", color = White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                                         Text("Wallet dibuat di penyimpanan privat aplikasi sebagai Web3 keystore terenkripsi. Kata sandi tidak dikirim ke jaringan.", color = Muted, fontSize = 13.sp)
-                                        OutlinedTextField(value = password, onValueChange = { password = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Kata sandi wallet") }, singleLine = true)
+                                        OutlinedTextField(value = password, onValueChange = { password = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Kata sandi wallet") }, singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
                                         Button(enabled = !creatingWallet && password.length >= 10, onClick = {
                                             creatingWallet = true
                                             scope.launch {

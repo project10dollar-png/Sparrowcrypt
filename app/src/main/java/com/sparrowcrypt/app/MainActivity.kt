@@ -160,6 +160,7 @@ private fun SparrowcryptApp(previousCrash: String? = null) {
     var inspectContract by remember { mutableStateOf("") }
     var inspectCalldata by remember { mutableStateOf("0x") }
     var inspectStatus by remember { mutableStateOf("Masukkan kontrak dan calldata.") }
+    var allowanceOwner by remember(walletAddress) { mutableStateOf(walletAddress.orEmpty()) }
     var allowanceToken by remember { mutableStateOf("") }
     var allowanceSpender by remember { mutableStateOf("") }
     var allowanceStatus by remember { mutableStateOf("Masukkan alamat token dan spender untuk membaca allowance.") }
@@ -556,16 +557,17 @@ private fun SparrowcryptApp(previousCrash: String? = null) {
                     Page.APPROVALS -> {
                         item { Text("ALLOWANCE & APPROVAL CHECKER", color = White, fontSize = 22.sp, fontWeight = FontWeight.Bold) }
                         item {
-                            FlowCard("Periksa izin ERC-20", "Baca allowance yang diberikan wallet aktif kepada spender tertentu", panel) {
-                                Text("Allowance adalah batas token yang boleh dipindahkan oleh kontrak spender atas izin wallet. Nilai besar atau unlimited dapat meningkatkan risiko jika spender berbahaya atau diretas.", color = Muted, fontSize = 12.sp)
+                            FlowCard("Periksa izin ERC-20", "Baca allowance alamat publik tanpa perlu membuat wallet", panel) {
+                                Text("Allowance adalah batas token yang boleh dipindahkan oleh kontrak spender atas izin wallet. Pemeriksaan ini hanya membaca blockchain dan tidak memerlukan private key.", color = Muted, fontSize = 12.sp)
+                                OutlinedTextField(value = allowanceOwner, onValueChange = { allowanceOwner = it.trim() }, modifier = Modifier.fillMaxWidth(), label = { Text("Alamat pemilik / owner (0x...)") }, singleLine = true)
                                 OutlinedTextField(value = allowanceToken, onValueChange = { allowanceToken = it.trim() }, modifier = Modifier.fillMaxWidth(), label = { Text("Alamat kontrak token ERC-20") }, singleLine = true)
                                 OutlinedTextField(value = allowanceSpender, onValueChange = { allowanceSpender = it.trim() }, modifier = Modifier.fillMaxWidth(), label = { Text("Alamat spender / dApp") }, singleLine = true)
-                                Button(enabled = !allowanceBusy && walletAddress != null && allowanceToken.matches(Regex("^0x[a-fA-F0-9]{40}$")) && allowanceSpender.matches(Regex("^0x[a-fA-F0-9]{40}$")), onClick = {
+                                Button(enabled = !allowanceBusy && allowanceOwner.matches(Regex("^0x[a-fA-F0-9]{40}$")) && allowanceToken.matches(Regex("^0x[a-fA-F0-9]{40}$")) && allowanceSpender.matches(Regex("^0x[a-fA-F0-9]{40}$")), onClick = {
                                     allowanceBusy = true
                                     allowanceRaw = null
                                     scope.launch {
                                         try {
-                                            val owner = walletAddress ?: throw IllegalStateException("Wallet belum tersedia.")
+                                            val owner = allowanceOwner.trim()
                                             val data = "0xdd62ed3e" + owner.removePrefix("0x").lowercase().padStart(64, '0') + allowanceSpender.removePrefix("0x").lowercase().padStart(64, '0')
                                             val result = EvmScanner.rpcCall(selectedChain, "eth_call", org.json.JSONArray().put(org.json.JSONObject().put("to", allowanceToken).put("data", data)).put("latest"))
                                             val raw = java.math.BigInteger(result.removePrefix("0x").ifBlank { "0" }, 16)
@@ -580,7 +582,7 @@ private fun SparrowcryptApp(previousCrash: String? = null) {
                                 }
                                 Text(allowanceStatus, color = if (allowanceRaw != null && allowanceRaw != "0") Color(0xFFFFC857) else Muted, fontSize = 12.sp)
                                 if (allowanceRaw != null && allowanceRaw != "0") {
-                                    Text("Wallet: " + (walletAddress ?: "-"), color = Muted, fontSize = 10.sp)
+                                    Text("Owner: " + allowanceOwner, color = Muted, fontSize = 10.sp)
                                     Text("Chain: " + selectedChain.name, color = Muted, fontSize = 10.sp)
                                     Button(onClick = {
                                         txTo = allowanceToken

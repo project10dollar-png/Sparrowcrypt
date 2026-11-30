@@ -18,12 +18,13 @@ android {
 
     buildFeatures { compose = true }
 
-    // Netty dependencies pulled in by Web3j contain duplicate index metadata.
-    // These are build-time archive indexes and are not needed at Android runtime.
+    // Web3j/Netty transitive JARs contain duplicate metadata files that are
+    // not required at Android runtime.
     packaging {
         resources {
             excludes += "META-INF/INDEX.LIST"
             excludes += "META-INF/DEPENDENCIES"
+            excludes += "META-INF/DISCLAIMER"
             excludes += "META-INF/FastDoubleParser-LICENSE"
         }
     }

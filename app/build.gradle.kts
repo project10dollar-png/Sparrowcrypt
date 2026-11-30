@@ -27,6 +27,7 @@ android {
             excludes += "META-INF/DISCLAIMER"
             excludes += "META-INF/FastDoubleParser-LICENSE"
             excludes += "META-INF/FastDoubleParser-NOTICE"
+            excludes += "META-INF/io.netty.versions.properties"
         }
     }
     compileOptions {

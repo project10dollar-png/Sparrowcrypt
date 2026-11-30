@@ -18,14 +18,15 @@ android {
 
     buildFeatures { compose = true }
 
-    // Web3j/Netty transitive JARs contain duplicate metadata files that are
-    // not required at Android runtime.
+    // Web3j/Netty/Jackson transitive JARs contain duplicate metadata files
+    // that are not required at Android runtime.
     packaging {
         resources {
             excludes += "META-INF/INDEX.LIST"
             excludes += "META-INF/DEPENDENCIES"
             excludes += "META-INF/DISCLAIMER"
             excludes += "META-INF/FastDoubleParser-LICENSE"
+            excludes += "META-INF/FastDoubleParser-NOTICE"
         }
     }
     compileOptions {
